@@ -1,3 +1,68 @@
 # BloodBane
 
 An immediate mode UI for games written in Blood.
+
+`bloodbane` is renderer-agnostic: widgets take logical rects and emit through a
+small `bloodbane.Painter` trait, and interaction/animation state lives in a
+`bloodbane.State` keyed by stable widget ids. It has no dependencies beyond
+`std`.
+
+## Model
+
+- Update and paint are separate calls (both immediate mode per frame):
+  `button_update` / `field_update` consume pointer input and advance the
+  hover/press animations; `button_paint` / `field_paint` draw from that state.
+- A button clicks on release inside after a press inside; `ControlState.activate`
+  activates directly (keyboard activation gated by the caller). Fields report a
+  press inside so the caller owns focus and text editing.
+- Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
+  draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
+- Everything is driven by the caller-supplied `FrameInput.dt`; no wall clock, no
+  hidden globals, deterministic tests.
+- `bloodbane.State` rows are created per key once and reused; update allocates
+  nothing after warmup. Paint allocates only when a painter truncates text.
+
+## API
+
+```blood
+// One State per screen, reused across frames.
+let state = bloodbane.State.new()
+
+// Update (per frame):
+let clicked = bloodbane.button_update(
+    mut state, ui_input, "save", rect,
+    bloodbane.ControlState { enabled: true, activate: enter },
+)
+let pressed = bloodbane.field_update(mut state, ui_input, "name", field_rect, true)
+
+// Paint (same frame, into any painter):
+bloodbane.panel(mut painter, panel_rect, 8.0f32, bg_color)
+bloodbane.label(mut painter, x, y, 13.0f32, "Title", text_color)
+bloodbane.button_paint(
+    mut painter, state, "save", rect, "Save",
+    bloodbane.ButtonStyle { bg: bg, text: text },
+    bloodbane.ControlState { focused: false, active: false },
+)
+bloodbane.field_paint(
+    mut painter, state, "name", field_rect, value, "(empty)",
+    bloodbane.FieldStyle {}, focused,
+)
+```
+
+Painter implementations provide `rect`, `text`, `text_width` and `truncate`;
+`bloodbane.Color` and `bloodbane.Rect` are plain values. `bloodbane.*` also ships
+`label_aligned`, `label_fitted`, toggles (`button_paint` with
+`ControlState.active` paints `on_bg`) and `Anim` (smoothstep transition) for
+building blocks.
+
+## Tests
+
+```sh
+blood check --all-errors
+blood test
+blood lint .
+```
+
+The tests drive update and paint through a recording painter: click/press
+semantics, disabled controls, keyboard activation, hover/press colour
+settling, focus rings, fields, state reuse, and truncation.
