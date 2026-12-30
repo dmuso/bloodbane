@@ -17,6 +17,13 @@ small `bloodbane.Painter` trait, and interaction/animation state lives in a
   press inside so the caller owns focus and text editing.
 - Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
   draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
+- Control-internal geometry is Bloodbane's responsibility: button and field labels
+  centre vertically on their rect from the painter's line metric
+  (`Painter.text_center_offset`), `FieldStyle.pad_x` insets field text from both
+  edges and shrinks its truncation width, and focus-ring thickness, disabled
+  opacity and hover/press tints are widget defaults. The painter supplies font and
+  render metrics; the caller supplies the outer rect, palette colours and font
+  size.
 - Everything is driven by the caller-supplied `FrameInput.dt`; no wall clock, no
   hidden globals, deterministic tests.
 - `bloodbane.State` rows are created per key once and reused; update allocates
