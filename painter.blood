@@ -16,4 +16,7 @@ pub trait bloodbane.Painter {
 	fn text_width(p: Self, text: str, size: f32) -> f32
 	/// `text` shortened to fit `max_width` at `size`, adding an ellipsis when truncated.
 	fn truncate(p: Self, text: str, size: f32, max_width: f32) -> str
+	/// Distance from `text`'s top-left `y` to the vertical centre of its line box at `size`.
+	/// Controls use it to centre labels vertically inside their rect.
+	fn text_center_offset(p: Self, size: f32) -> f32
 }

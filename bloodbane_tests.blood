@@ -4,6 +4,8 @@ priv struct bloodbane.Recorder {
 	pub rects: Vec<bloodbane.Rect> = []
 	pub colors: Vec<bloodbane.Color> = []
 	pub texts: Vec<str> = []
+	pub text_ys: Vec<f32> = []
+	pub center_ratio: f32 = 0.5f32
 }
 
 impl bloodbane.Painter for bloodbane.Recorder {
@@ -14,11 +16,11 @@ impl bloodbane.Painter for bloodbane.Recorder {
 	}
 	fn text(mut p: bloodbane.Recorder, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
 		let _ = x
-		let _ = y
 		let _ = size
 		let _ = align
 		let _ = color
 		p.texts.push(text.clone())
+		p.text_ys.push(y)
 	}
 	fn text_width(p: bloodbane.Recorder, text: str, size: f32) -> f32 {
 		let _ = p
@@ -29,6 +31,9 @@ impl bloodbane.Painter for bloodbane.Recorder {
 		let _ = size
 		if max_width < 20.0f32 { return "…" }
 		text.clone()
+	}
+	fn text_center_offset(p: bloodbane.Recorder, size: f32) -> f32 {
+		size * p.center_ratio
 	}
 }
 
@@ -181,6 +186,34 @@ test "panels and fitted labels route through the painter" {
 	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "hidden", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 0.0f32)
 	assert(rec.texts.len() == 2u64)
 	assert(rw == 1u64)
+}
+
+test "button and field labels centre on their rect using the painter line offset" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(10.0f32, 20.0f32, 80.0f32, 40.0f32)
+	let style = bloodbane.ButtonStyle { font_size: 20.0f32 }
+	let rec = bloodbane.Recorder { center_ratio: 0.7f32 }
+	bloodbane.button_paint(mut rec, s, "b", r, "Go", style, bloodbane.ControlState {})
+	assert(rec.text_ys[0] == 20.0f32 + 20.0f32 - 14.0f32)
+	let field_style = bloodbane.FieldStyle { font_size: 20.0f32, pad_x: 8.0f32 }
+	let rec2 = bloodbane.Recorder { center_ratio: 0.7f32 }
+	bloodbane.field_paint(mut rec2, s, "f", r, "Ada", "(empty)", field_style, false)
+	assert(rec2.text_ys[0] == 20.0f32 + 20.0f32 - 14.0f32)
+}
+
+priv fn tests_luma(c: bloodbane.Color) -> f32 {
+	0.2126f32 * std.f32.pow(c.r, 2.2f32)
+		+ 0.7152f32 * std.f32.pow(c.g, 2.2f32)
+		+ 0.0722f32 * std.f32.pow(c.b, 2.2f32)
+}
+
+test "active fill keeps readable contrast with light text" {
+	let style = bloodbane.ButtonStyle {}
+	let bg_luma = bloodbane.tests_luma(style.on_bg)
+	let text_luma = bloodbane.tests_luma(style.text)
+	assert(text_luma > bg_luma)
+	let contrast = (text_luma + 0.05f32) / (bg_luma + 0.05f32)
+	assert(contrast > 4.5f32)
 }
 
 test "colour helpers clamp and sanitise" {

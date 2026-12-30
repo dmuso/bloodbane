@@ -121,7 +121,7 @@ pub fn bloodbane.button_paint<P: bloodbane.Painter>(
 	}
 	bloodbane.Painter.rect(mut p, rect.x, rect.y, rect.w, rect.h, style.radius, fill_alpha)
 	let ink = style.text.scale_alpha(alpha_scale)
-	let ty = rect.y + (rect.h - style.font_size) * 0.5f32
+	let ty = rect.y + rect.h * 0.5f32 - bloodbane.Painter.text_center_offset(p, style.font_size)
 	bloodbane.Painter.text(
 		mut p,
 		rect.x + rect.w * 0.5f32, ty, style.font_size, bloodbane.ALIGN_CENTER, label, ink,
@@ -194,7 +194,7 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 	let inner_w = rect.w - style.pad_x * 2.0f32
 	if inner_w > 0.0f32 {
 		let fitted = bloodbane.Painter.truncate(p, shown, style.font_size, inner_w)
-		let ty = rect.y + (rect.h - style.font_size) * 0.5f32
+		let ty = rect.y + rect.h * 0.5f32 - bloodbane.Painter.text_center_offset(p, style.font_size)
 		bloodbane.Painter.text(
 			mut p,
 			rect.x + style.pad_x, ty, style.font_size, bloodbane.ALIGN_LEFT, fitted, ink,

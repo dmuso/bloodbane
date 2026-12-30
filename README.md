@@ -49,7 +49,8 @@ bloodbane.field_paint(
 )
 ```
 
-Painter implementations provide `rect`, `text`, `text_width` and `truncate`;
+Painter implementations provide `rect`, `text`, `text_width`, `truncate` and
+`text_center_offset` (buttons and fields centre labels on their rect);
 `bloodbane.Color` and `bloodbane.Rect` are plain values. `bloodbane.*` also ships
 `label_aligned`, `label_fitted`, toggles (`button_paint` with
 `ControlState.active` paints `on_bg`) and `Anim` (smoothstep transition) for

@@ -26,7 +26,7 @@ pub struct bloodbane.ControlState {
 @derive(std.Show)
 pub struct bloodbane.ButtonStyle {
 	pub bg: bloodbane.Color = bloodbane.Color { r: 0.14f32, g: 0.20f32, b: 0.16f32, a: 0.92f32 }
-	pub on_bg: bloodbane.Color = bloodbane.Color { r: 0.38f32, g: 0.62f32, b: 0.44f32, a: 1.0f32 }
+	pub on_bg: bloodbane.Color = bloodbane.Color { r: 0.18f32, g: 0.34f32, b: 0.24f32, a: 1.0f32 }
 	pub text: bloodbane.Color = bloodbane.Color { r: 0.88f32, g: 0.94f32, b: 0.88f32, a: 1.0f32 }
 	pub focus_ring: bloodbane.Color = bloodbane.Color { r: 0.38f32, g: 0.62f32, b: 0.44f32, a: 1.0f32 }
 	pub radius: f32 = 4.0f32
