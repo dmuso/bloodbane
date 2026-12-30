@@ -1,0 +1,193 @@
+namespace bloodbane
+
+priv struct bloodbane.Recorder {
+	pub rects: Vec<bloodbane.Rect> = []
+	pub colors: Vec<bloodbane.Color> = []
+	pub texts: Vec<str> = []
+}
+
+impl bloodbane.Painter for bloodbane.Recorder {
+	fn rect(mut p: bloodbane.Recorder, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
+		let _ = radius
+		p.rects.push(bloodbane.Rect.new(x, y, w, h))
+		p.colors.push(color)
+	}
+	fn text(mut p: bloodbane.Recorder, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
+		let _ = x
+		let _ = y
+		let _ = size
+		let _ = align
+		let _ = color
+		p.texts.push(text.clone())
+	}
+	fn text_width(p: bloodbane.Recorder, text: str, size: f32) -> f32 {
+		let _ = p
+		text.len().to_f32() * size
+	}
+	fn truncate(p: bloodbane.Recorder, text: str, size: f32, max_width: f32) -> str {
+		let _ = p
+		let _ = size
+		if max_width < 20.0f32 { return "…" }
+		text.clone()
+	}
+}
+
+priv fn bloodbane.tests_press(x: f32, y: f32) -> bloodbane.FrameInput {
+	bloodbane.FrameInput {
+		pointer_x: x, pointer_y: y,
+		pointer_down: true, pointer_pressed: true, pointer_released: false,
+		dt: 0.016f32,
+	}
+}
+
+priv fn bloodbane.tests_release(x: f32, y: f32) -> bloodbane.FrameInput {
+	bloodbane.FrameInput {
+		pointer_x: x, pointer_y: y,
+		pointer_down: false, pointer_pressed: false, pointer_released: true,
+		dt: 0.016f32,
+	}
+}
+
+priv fn bloodbane.tests_move(x: f32, y: f32) -> bloodbane.FrameInput {
+	bloodbane.FrameInput { pointer_x: x, pointer_y: y, dt: 0.016f32 }
+}
+
+test "button clicks on release inside only" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(10.0f32, 10.0f32, 80.0f32, 24.0f32)
+	assert(!bloodbane.button_update(mut s, bloodbane.tests_press(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
+	assert(bloodbane.button_update(mut s, bloodbane.tests_release(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
+	assert(!bloodbane.button_update(mut s, bloodbane.tests_press(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
+	assert(!bloodbane.button_update(mut s, bloodbane.tests_release(2.0f32, 2.0f32), "b", r, bloodbane.ControlState { enabled: true }))
+	assert(!bloodbane.button_update(mut s, bloodbane.tests_press(2.0f32, 2.0f32), "b", r, bloodbane.ControlState { enabled: true }))
+	assert(!bloodbane.button_update(mut s, bloodbane.tests_release(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
+}
+
+test "button activates by keyboard and ignores disabled" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 40.0f32, 20.0f32)
+	assert(bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "go", r, bloodbane.ControlState { enabled: true, activate: true }))
+	let off = bloodbane.FrameInput {
+		pointer_x: 10.0f32, pointer_y: 10.0f32,
+		pointer_down: true, pointer_pressed: true, pointer_released: true,
+		dt: 0.016f32,
+	}
+	assert(!bloodbane.button_update(mut s, off, "disabled", r, bloodbane.ControlState { enabled: false, activate: true }))
+}
+
+test "hover and press colours animate toward their tints and settle" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 40.0f32, 20.0f32)
+	let style = bloodbane.ButtonStyle {
+		bg: bloodbane.Color.rgb(0.1f32, 0.1f32, 0.1f32),
+		text: bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32),
+	}
+	let _ = bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "b", r, bloodbane.ControlState { enabled: true })
+	let rec = bloodbane.Recorder {}
+	bloodbane.button_paint(mut rec, s, "b", r, "OK", style, bloodbane.ControlState {})
+	let rest = rec.colors[0]
+	for _ in 0..20u64 {
+		let _ = bloodbane.button_update(mut s, bloodbane.tests_move(10.0f32, 10.0f32), "b", r, bloodbane.ControlState { enabled: true })
+	}
+	let rec2 = bloodbane.Recorder {}
+	bloodbane.button_paint(mut rec2, s, "b", r, "OK", style, bloodbane.ControlState {})
+	let hovered = rec2.colors[0]
+	let expected_hover = bloodbane.Color.mix(style.bg, style.text, bloodbane.HOVER_MIX)
+	assert(hovered.r > rest.r + 0.01f32)
+	assert(std.f32.abs(hovered.r - expected_hover.r) < 0.001f32)
+	let _ = bloodbane.button_update(mut s, bloodbane.tests_press(10.0f32, 10.0f32), "b", r, bloodbane.ControlState { enabled: true })
+	for _ in 0..20u64 {
+		let held = bloodbane.FrameInput { pointer_x: 10.0f32, pointer_y: 10.0f32, pointer_down: true, dt: 0.016f32 }
+		let _ = bloodbane.button_update(mut s, held, "b", r, bloodbane.ControlState { enabled: true })
+	}
+	let rec3 = bloodbane.Recorder {}
+	bloodbane.button_paint(mut rec3, s, "b", r, "OK", style, bloodbane.ControlState {})
+	let pressed = rec3.colors[0]
+	let expected_pressed = bloodbane.Color.mix(style.bg, style.text, bloodbane.PRESS_MIX)
+	assert(std.f32.abs(pressed.r - expected_pressed.r) < 0.001f32)
+}
+
+test "focus ring and disabled opacity are painted" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(4.0f32, 4.0f32, 40.0f32, 20.0f32)
+	let style = bloodbane.ButtonStyle {
+		bg: bloodbane.Color.rgb(0.2f32, 0.2f32, 0.2f32),
+		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
+	}
+	let rec = bloodbane.Recorder {}
+	bloodbane.button_paint(mut rec, s, "f", r, "Go", style, bloodbane.ControlState { focused: true })
+	assert(rec.rects.len() == 2u64)
+	assert(rec.rects[0].x < r.x)
+	let disabled = bloodbane.ButtonStyle { disabled: true, ..style }
+	let rec2 = bloodbane.Recorder {}
+	bloodbane.button_paint(mut rec2, s, "f", r, "Go", disabled, bloodbane.ControlState {})
+	assert(rec2.colors[0].a < style.bg.a)
+}
+
+test "toggle paint uses the active fill and field shows placeholder then text" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 120.0f32, 24.0f32)
+	let style = bloodbane.ButtonStyle {
+		bg: bloodbane.Color.rgb(0.1f32, 0.1f32, 0.1f32),
+		on_bg: bloodbane.Color.rgb(0.3f32, 0.7f32, 0.3f32),
+		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
+	}
+	let off = bloodbane.Recorder {}
+	bloodbane.button_paint(mut off, s, "t", r, "Water: OFF", style, bloodbane.ControlState {})
+	let on = bloodbane.Recorder {}
+	bloodbane.button_paint(mut on, s, "t", r, "Water: ON", style, bloodbane.ControlState { active: true })
+	assert(on.colors[0].g > off.colors[0].g + 0.2f32)
+
+	let field_style = bloodbane.FieldStyle {
+		bg: bloodbane.Color.rgb(0.1f32, 0.1f32, 0.1f32),
+		focus_bg: bloodbane.Color.rgb(0.2f32, 0.3f32, 0.2f32),
+		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
+		placeholder: bloodbane.Color.rgb(0.5f32, 0.5f32, 0.5f32),
+	}
+	let empty = bloodbane.Recorder {}
+	bloodbane.field_paint(mut empty, s, "fld", r, "", "(empty)", field_style, false)
+	assert(empty.texts[0] == "(empty)")
+	let filled = bloodbane.Recorder {}
+	bloodbane.field_paint(mut filled, s, "fld", r, "Ada", "(empty)", field_style, true)
+	assert(filled.texts[0] == "Ada")
+	assert(filled.colors[0].g > empty.colors[0].g + 0.1f32)
+}
+
+test "field focuses on press inside and state rows are reused by key" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 120.0f32, 24.0f32)
+	assert(!bloodbane.field_update(mut s, bloodbane.tests_move(5.0f32, 5.0f32), "f", r, true))
+	assert(bloodbane.field_update(mut s, bloodbane.tests_press(5.0f32, 5.0f32), "f", r, true))
+	assert(!bloodbane.field_update(mut s, bloodbane.tests_release(5.0f32, 5.0f32), "f", r, true))
+	assert(!bloodbane.field_update(mut s, bloodbane.tests_press(5.0f32, 5.0f32), "f", r, false))
+	let _ = bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "b", r, bloodbane.ControlState { enabled: true })
+	let rows = s.rows.len()
+	let _ = bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "b", r, bloodbane.ControlState { enabled: true })
+	let _ = bloodbane.field_update(mut s, bloodbane.FrameInput.empty(), "f", r, true)
+	assert(s.rows.len() == rows)
+}
+
+test "panels and fitted labels route through the painter" {
+	let rw = 1u64
+	let rec = bloodbane.Recorder {}
+	let r = bloodbane.Rect.new(2.0f32, 3.0f32, 50.0f32, 0.0f32)
+	bloodbane.panel(mut rec, r, 8.0f32, bloodbane.Color.rgb(0.1f32, 0.2f32, 0.3f32))
+	assert(rec.rects.len() == 1u64)
+	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 30.0f32)
+	assert(rec.texts.len() == 1u64)
+	assert(rec.texts[0] == "a long status line")
+	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 10.0f32)
+	assert(rec.texts[1] == "…")
+	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "hidden", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 0.0f32)
+	assert(rec.texts.len() == 2u64)
+	assert(rw == 1u64)
+}
+
+test "colour helpers clamp and sanitise" {
+	let c = bloodbane.Color.rgba(0.2f32, 0.4f32, 0.6f32, 0.5f32)
+	assert(bloodbane.Color.with_alpha(c, 2.0f32).a == 1.0f32)
+	assert(bloodbane.Color.with_alpha(c, std.f32.sqrt(-1.0f32)).a == 0.0f32)
+	assert(bloodbane.Color.scale_alpha(c, 0.5f32).a == 0.25f32)
+	let m = bloodbane.Color.mix(bloodbane.Color.rgb(0.0f32, 0.0f32, 0.0f32), bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 0.25f32)
+	assert(m.r == 0.25f32)
+}

@@ -1,0 +1,48 @@
+namespace bloodbane
+
+/// Straight-alpha colour. The caller's painter decides the colour space and blend mode.
+@derive(Copy, std.Eq, std.Show)
+pub struct bloodbane.Color {
+	pub r: f32 = 0.0f32
+	pub g: f32 = 0.0f32
+	pub b: f32 = 0.0f32
+	pub a: f32 = 1.0f32
+}
+
+pub fn bloodbane.Color.rgb(r: f32, g: f32, b: f32) -> bloodbane.Color {
+	bloodbane.Color { r: r, g: g, b: b, a: 1.0f32 }
+}
+
+pub fn bloodbane.Color.rgba(r: f32, g: f32, b: f32, a: f32) -> bloodbane.Color {
+	bloodbane.Color { r: r, g: g, b: b, a: a }
+}
+
+/// Fully transparent black.
+pub fn bloodbane.Color.clear() -> bloodbane.Color {
+	bloodbane.Color { r: 0.0f32, g: 0.0f32, b: 0.0f32, a: 0.0f32 }
+}
+
+/// Returns `c` with its alpha replaced by `a`, clamped to `0..=1`; non-finite input becomes `0`.
+pub fn bloodbane.Color.with_alpha(c: bloodbane.Color, a: f32) -> bloodbane.Color {
+	bloodbane.Color { r: c.r, g: c.g, b: c.b, a: clamp01(a) }
+}
+
+/// Multiplies `c`'s alpha by `scale` (clamped to `0..=1`).
+pub fn bloodbane.Color.scale_alpha(c: bloodbane.Color, scale: f32) -> bloodbane.Color {
+	bloodbane.Color { r: c.r, g: c.g, b: c.b, a: c.a * clamp01(scale) }
+}
+
+/// Linear blend from `a` to `b`; `t` is clamped to `0..=1` and non-finite becomes `0`.
+pub fn bloodbane.Color.mix(a: bloodbane.Color, b: bloodbane.Color, t: f32) -> bloodbane.Color {
+	let w = clamp01(t)
+	bloodbane.Color {
+		r: a.r + (b.r - a.r) * w,
+		g: a.g + (b.g - a.g) * w,
+		b: a.b + (b.b - a.b) * w,
+		a: a.a + (b.a - a.a) * w,
+	}
+}
+
+priv fn clamp01(x: f32) -> f32 {
+	if x.is_finite() { std.f32.clamp(x, 0.0f32, 1.0f32) } else { 0.0f32 }
+}
