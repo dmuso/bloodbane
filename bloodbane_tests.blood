@@ -216,6 +216,35 @@ test "active fill keeps readable contrast with light text" {
 	assert(contrast > 4.5f32)
 }
 
+test "theme factories share the accent across primary buttons, active toggles and focused fields" {
+	let theme = bloodbane.Theme.dark()
+	let primary = bloodbane.Theme.button(theme, bloodbane.ButtonKind.Primary)
+	let secondary = bloodbane.Theme.button(theme, bloodbane.ButtonKind.Secondary)
+	assert(primary.bg == theme.accent)
+	assert(primary.on_bg == theme.accent)
+	assert(secondary.bg == theme.control)
+	assert(secondary.on_bg == theme.accent)
+	assert(primary.text == theme.text)
+	assert(secondary.text == theme.text)
+	let field = bloodbane.Theme.field(theme)
+	assert(field.focus_bg == theme.accent)
+	assert(field.pad_x == theme.field_pad_x)
+	assert(field.text == theme.text)
+	assert(field.placeholder == theme.muted)
+	let sized = bloodbane.Theme.button_with(theme, bloodbane.ButtonKind.Primary, 24.0f32, 8.0f32)
+	assert(sized.font_size == 24.0f32)
+	assert(sized.radius == 8.0f32)
+	assert(sized.bg == theme.accent)
+}
+
+test "theme default active and primary fill keeps readable contrast with text" {
+	let theme = bloodbane.Theme.dark()
+	let bg_luma = bloodbane.tests_luma(theme.accent)
+	let text_luma = bloodbane.tests_luma(theme.text)
+	let contrast = (text_luma + 0.05f32) / (bg_luma + 0.05f32)
+	assert(contrast > 4.5f32)
+}
+
 test "colour helpers clamp and sanitise" {
 	let c = bloodbane.Color.rgba(0.2f32, 0.4f32, 0.6f32, 0.5f32)
 	assert(bloodbane.Color.with_alpha(c, 2.0f32).a == 1.0f32)

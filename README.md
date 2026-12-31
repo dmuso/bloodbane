@@ -17,6 +17,12 @@ small `bloodbane.Painter` trait, and interaction/animation state lives in a
   press inside so the caller owns focus and text editing.
 - Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
   draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
+- Styling is centralised in `bloodbane.Theme`: `Theme.dark()` holds palette
+  tokens and `Theme.button(kind)` / `Theme.field()` build the component styles.
+  `ButtonKind.Primary` buttons, `active` secondary toggles and focused fields
+  share the theme's `accent` fill, so emphasis and contrast stay consistent
+  across screens. Do not hard-code `ButtonStyle`/
+  `FieldStyle` colours per screen.
 - Control-internal geometry is Bloodbane's responsibility: button and field labels
   centre vertically on their rect from the painter's line metric
   (`Painter.text_center_offset`), `FieldStyle.pad_x` insets field text from both
