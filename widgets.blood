@@ -96,6 +96,145 @@ pub fn bloodbane.focus_field_at(mut s: bloodbane.State, key: str, index: u64) {
 	bloodbane.focus_field(mut s, key)
 }
 
+/// Replaces the focused field's selection with `insert`, or inserts at its caret when collapsed.
+///
+/// `max_len` caps the resulting text length in codepoints (`0` means unlimited); insertion is
+/// truncated so the total fits. Caret collapses to after the inserted text, selection clears and
+/// the caret blink resets. Returns `text` unchanged (owned) when `key` is not focused.
+pub fn bloodbane.field_insert_text(
+	mut s: bloodbane.State,
+	key: str,
+	text: str,
+	insert: str,
+	max_len: u64,
+) -> str {
+	let id = bloodbane.id(key)
+	if !s.has_field_focus || s.field_focus != id {
+		return text.clone()
+	}
+	let row = bloodbane.row_for(mut s, id)
+	let r = s.rows[row]
+	let cps: Vec<u32> = []
+	for ch in text.chars() {
+		cps.push(bloodbane.char_cp(ch))
+	}
+	let total = cps.len()
+	let caret = bloodbane.clamp_index(r.caret, total)
+	let anchor = bloodbane.clamp_index(r.anchor, total)
+	let start = if anchor < caret { anchor } else { caret }
+	let end = if anchor < caret { caret } else { anchor }
+	let ins: Vec<u32> = []
+	for ch in insert.chars() {
+		ins.push(bloodbane.char_cp(ch))
+	}
+	let kept = start + (total - end)
+	let room = if max_len > 0u64 {
+		if max_len > kept { max_len - kept } else { 0u64 }
+	} else {
+		ins.len()
+	}
+	let take = if ins.len() < room { ins.len() } else { room }
+	let out: Vec<u32> = Vec.with_capacity<u32>(start + take + (total - end))
+	for i in 0..start {
+		out.push(cps[i])
+	}
+	for i in 0..take {
+		out.push(ins[i])
+	}
+	for i in end..total {
+		out.push(cps[i])
+	}
+	let new_caret = start + take
+	let new_text = bloodbane.cps_to_str(out)
+	let nr = s.rows[row]
+	nr.caret = new_caret
+	nr.anchor = new_caret
+	nr.dragging = false
+	s.rows[row] = nr
+	s.cursor_visible = true
+	s.cursor_elapsed = 0.0f32
+	new_text
+}
+
+/// Deletes the focused field's selection, or the codepoint before the caret when collapsed.
+///
+/// Caret moves to the start of the deleted range, selection clears and the caret blink resets.
+/// Returns `text` unchanged (owned) when `key` is not focused, nothing is selected and caret is 0.
+pub fn bloodbane.field_backspace(
+	mut s: bloodbane.State,
+	key: str,
+	text: str,
+) -> str {
+	let id = bloodbane.id(key)
+	if !s.has_field_focus || s.field_focus != id {
+		return text.clone()
+	}
+	let row = bloodbane.row_for(mut s, id)
+	let r = s.rows[row]
+	let cps: Vec<u32> = []
+	for ch in text.chars() {
+		cps.push(bloodbane.char_cp(ch))
+	}
+	let total = cps.len()
+	let caret = bloodbane.clamp_index(r.caret, total)
+	let anchor = bloodbane.clamp_index(r.anchor, total)
+	let start = if anchor < caret { anchor } else { caret }
+	let end = if anchor < caret { caret } else { anchor }
+	if start == end {
+		if caret == 0u64 {
+			return text.clone()
+		}
+		start = caret - 1u64
+		end = caret
+	}
+	let out: Vec<u32> = Vec.with_capacity<u32>(total - (end - start))
+	for i in 0..start {
+		out.push(cps[i])
+	}
+	for i in end..total {
+		out.push(cps[i])
+	}
+	let new_text = bloodbane.cps_to_str(out)
+	let nr = s.rows[row]
+	nr.caret = start
+	nr.anchor = start
+	nr.dragging = false
+	s.rows[row] = nr
+	s.cursor_visible = true
+	s.cursor_elapsed = 0.0f32
+	new_text
+}
+
+priv fn char_cp(ch: u32) -> u32 {
+	ch
+}
+
+priv fn push_utf8(mut buf: Vec<u8>, cp: u32) {
+	if cp <= 0x7Fu32 {
+		buf.push(cp.to_u8())
+	} else if cp <= 0x7FFu32 {
+		buf.push((0xC0u32 | (cp >> 6u32)).to_u8())
+		buf.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
+	} else if cp <= 0xFFFFu32 {
+		buf.push((0xE0u32 | (cp >> 12u32)).to_u8())
+		buf.push((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+		buf.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
+	} else if cp <= 0x10FFFFu32 {
+		buf.push((0xF0u32 | (cp >> 18u32)).to_u8())
+		buf.push((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+		buf.push((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+		buf.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
+	}
+}
+
+priv fn cps_to_str(cps: Vec<u32>) -> str {
+	let buf: Vec<u8> = Vec.with_capacity<u8>(cps.len())
+	for i in 0..cps.len() {
+		bloodbane.push_utf8(mut buf, cps[i])
+	}
+	try { buf.to_str()? } catch { std.Malformed { .. } => "<utf8-error>" }
+}
+
 priv const HOVER_SECONDS: f32 = 0.10f32
 priv const PRESS_SECONDS: f32 = 0.06f32
 

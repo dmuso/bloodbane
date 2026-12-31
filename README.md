@@ -24,7 +24,11 @@ small `bloodbane.Painter` trait, and interaction/animation state lives in a
   `CURSOR_BLINK_HALF_SECONDS`, stepped from `input.dt` in `begin_frame`).
   `focus_field`, `focus_field_at`, `clear_field_focus`, `State.is_field_focused`,
   `State.field_caret`, `State.field_selection` and `State.field_dragging`
-  move/query focus and selection; the caller still owns text editing/key mapping.
+  move/query focus and selection. Edit text through `field_insert_text` (replaces
+  the selection, or inserts at the caret, clamping `max_len` in codepoints) and
+  `field_backspace` (deletes the selection, or the codepoint before the caret);
+  both collapse the selection, move the caret and reset the blink. The caller
+  still owns key-to-character mapping.
 - Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
   draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
 - Styling is centralised in `bloodbane.Theme`: `Theme.dark()` holds palette
@@ -57,10 +61,13 @@ let clicked = bloodbane.button_update(
     mut state, ui_input, "save", rect,
     bloodbane.ControlState { enabled: true, activate: enter },
 )
+let field_style = bloodbane.Theme.field(bloodbane.Theme.dark())
 let pressed = bloodbane.field_update(
-    mut state, metrics, ui_input, "name", field_rect, value,
-    bloodbane.Theme.field(bloodbane.Theme.dark()), true,
+    mut state, metrics, ui_input, "name", field_rect, value, field_style, true,
 )
+// On a typed character or Backspace:
+value = bloodbane.field_insert_text(mut state, "name", value, ch, 48u64)
+value = bloodbane.field_backspace(mut state, "name", value)
 
 // Paint (same frame, into any painter):
 bloodbane.panel(mut painter, panel_rect, 8.0f32, bg_color)
