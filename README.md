@@ -16,10 +16,15 @@ small `bloodbane.Painter` trait, and interaction/animation state lives in a
   activates directly (keyboard activation gated by the caller). Fields own focus
   in `State`: call `begin_frame(state, input)` once per frame before widgets; any
   pointer press clears field focus and a press inside a field re-focuses it, so
-  clicking anywhere outside loses focus/highlight. Focused fields draw a blinking
-  caret at the end of their text (`CURSOR_BLINK_HALF_SECONDS`, stepped from
-  `input.dt` in `begin_frame`). `focus_field`, `clear_field_focus` and
-  `State.is_field_focused` move/query focus; the caller still owns text editing.
+  clicking anywhere outside loses focus/highlight. Pressing inside a field places
+  the caret at the nearest codepoint boundary for the pointer (`TextLayout`);
+  dragging extends a selection from the press anchor, clamped to the field ends
+  even when the pointer leaves the rect. Focused fields paint the selection
+  highlight and a blinking caret at its caret index (solid while dragging;
+  `CURSOR_BLINK_HALF_SECONDS`, stepped from `input.dt` in `begin_frame`).
+  `focus_field`, `focus_field_at`, `clear_field_focus`, `State.is_field_focused`,
+  `State.field_caret`, `State.field_selection` and `State.field_dragging`
+  move/query focus and selection; the caller still owns text editing/key mapping.
 - Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
   draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
 - Styling is centralised in `bloodbane.Theme`: `Theme.dark()` holds palette
@@ -52,7 +57,10 @@ let clicked = bloodbane.button_update(
     mut state, ui_input, "save", rect,
     bloodbane.ControlState { enabled: true, activate: enter },
 )
-let pressed = bloodbane.field_update(mut state, ui_input, "name", field_rect, true)
+let pressed = bloodbane.field_update(
+    mut state, metrics, ui_input, "name", field_rect, value,
+    bloodbane.Theme.field(bloodbane.Theme.dark()), true,
+)
 
 // Paint (same frame, into any painter):
 bloodbane.panel(mut painter, panel_rect, 8.0f32, bg_color)
@@ -68,8 +76,11 @@ bloodbane.field_paint(
 )
 ```
 
-Painter implementations provide `rect`, `text`, `text_width`, `truncate` and
-`text_center_offset` (buttons and fields centre labels on their rect);
+`TextLayout` implementations provide `text_width`, `text_center_offset`,
+`caret_x` and `caret_index_at`; `field_update` takes any `TextLayout` so pointer
+hit-testing needs no drawing surface. `Painter` provides `rect`, `text`,
+`truncate` plus the same layout methods for painting (buttons and fields centre
+labels on their rect);
 `bloodbane.Color` and `bloodbane.Rect` are plain values. `bloodbane.*` also ships
 `label_aligned`, `label_fitted`, toggles (`button_paint` with
 `ControlState.active` paints `on_bg`) and `Anim` (smoothstep transition) for

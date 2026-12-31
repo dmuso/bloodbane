@@ -105,13 +105,17 @@ pub fn bloodbane.Anim.step(mut a: bloodbane.Anim, dt: f32) -> f32 {
 }
 
 /// Interaction and animation state for one widget, keyed by `bloodbane.id`.
-@derive(Copy, std.Show)
+@derive(std.Show)
 pub struct bloodbane.Row {
 	pub id: u64 = 0u64
 	pub hovered: bool = false
 	pub pressed: bool = false
 	pub hover: bloodbane.Anim = bloodbane.Anim {}
 	pub press: bloodbane.Anim = bloodbane.Anim {}
+	/// Caret and selection state for fields: `anchor == caret` is a collapsed caret.
+	pub caret: u64 = 0u64
+	pub anchor: u64 = 0u64
+	pub dragging: bool = false
 }
 
 /// Per-screen widget state. Keep one `State` per screen and reuse it across frames.
@@ -159,10 +163,29 @@ pub fn bloodbane.begin_frame(mut s: bloodbane.State, input: bloodbane.FrameInput
 
 /// Clears text-field focus (no field is highlighted and no caret draws).
 pub fn bloodbane.clear_field_focus(mut s: bloodbane.State) {
+	if s.has_field_focus {
+		for i in 0..s.rows.len() {
+			if s.rows[i].id == s.field_focus {
+				let r = s.rows[i]
+				r.dragging = false
+				r.anchor = r.caret
+				s.rows[i] = r
+			}
+		}
+	}
 	s.has_field_focus = false
 	s.field_focus = 0u64
 	s.cursor_visible = true
 	s.cursor_elapsed = 0.0f32
+}
+
+/// Number of Unicode codepoints in `text` (the valid caret index range is `0..=text_len`).
+pub fn bloodbane.text_len(text: str) -> u64 {
+	let n: u64 = 0u64
+	for _ in text.chars() {
+		n += 1u64
+	}
+	n
 }
 
 /// Moves text-field focus to the field with `key`, showing its caret.

@@ -39,10 +39,11 @@ pub struct bloodbane.ButtonStyle {
 @derive(std.Show)
 pub struct bloodbane.FieldStyle {
 	pub bg: bloodbane.Color = bloodbane.Color { r: 0.12f32, g: 0.17f32, b: 0.14f32, a: 1.0f32 }
-	pub focus_bg: bloodbane.Color = bloodbane.Color { r: 0.20f32, g: 0.34f32, b: 0.24f32, a: 1.0f32 }
+	pub focus_bg: bloodbane.Color = bloodbane.Color { r: 0.18f32, g: 0.34f32, b: 0.24f32, a: 1.0f32 }
 	pub text: bloodbane.Color = bloodbane.Color { r: 0.90f32, g: 0.95f32, b: 0.90f32, a: 1.0f32 }
 	pub placeholder: bloodbane.Color = bloodbane.Color { r: 0.52f32, g: 0.60f32, b: 0.54f32, a: 1.0f32 }
 	pub focus_ring: bloodbane.Color = bloodbane.Color { r: 0.38f32, g: 0.62f32, b: 0.44f32, a: 1.0f32 }
+	pub selection_bg: bloodbane.Color = bloodbane.Color { r: 0.24f32, g: 0.44f32, b: 0.33f32, a: 0.90f32 }
 	pub radius: f32 = 6.0f32
 	pub font_size: f32 = 20.0f32
 	pub pad_x: f32 = 12.0f32
@@ -77,6 +78,8 @@ pub struct bloodbane.Theme {
 	/// Primary button and active-toggle/focused-field fill. Keep it dark enough for `text`.
 	pub accent: bloodbane.Color = bloodbane.Color { r: 0.18f32, g: 0.34f32, b: 0.24f32, a: 1.0f32 }
 	pub focus_ring: bloodbane.Color = bloodbane.Color { r: 0.38f32, g: 0.62f32, b: 0.44f32, a: 1.0f32 }
+	/// Selected-text highlight fill inside focused fields.
+	pub selection: bloodbane.Color = bloodbane.Color { r: 0.24f32, g: 0.44f32, b: 0.33f32, a: 0.90f32 }
 	pub radius: f32 = 6.0f32
 	pub font_size: f32 = 13.0f32
 	pub field_pad_x: f32 = 12.0f32
@@ -140,6 +143,7 @@ pub fn bloodbane.Theme.field_with(
 		text: theme.text,
 		placeholder: theme.muted,
 		focus_ring: bloodbane.Color.clear(),
+		selection_bg: theme.selection,
 		radius: radius,
 		font_size: font_size,
 		pad_x: theme.field_pad_x,

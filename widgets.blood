@@ -38,6 +38,64 @@ priv fn press_value(s: bloodbane.State, id: u64) -> f32 {
 	}
 }
 
+/// Caret codepoint index of the focused field `key`, or `.None` when it is not focused.
+pub fn bloodbane.State.field_caret(s: bloodbane.State, key: str) -> Option<u64> {
+	let id = bloodbane.id(key)
+	if !s.has_field_focus || s.field_focus != id {
+		return .None
+	}
+	if bloodbane.row_of(s, id) is .Some(i) {
+		.Some(s.rows[i].caret)
+	} else {
+		.None
+	}
+}
+
+/// Normalized `(start, end)` codepoint selection of focused field `key`; `.None` when collapsed
+/// or unfocused.
+pub fn bloodbane.State.field_selection(s: bloodbane.State, key: str) -> Option<(u64, u64)> {
+	let id = bloodbane.id(key)
+	if !s.has_field_focus || s.field_focus != id {
+		return .None
+	}
+	let .Some(i) = bloodbane.row_of(s, id) else { return .None }
+	let caret = s.rows[i].caret
+	let anchor = s.rows[i].anchor
+	if caret == anchor {
+		return .None
+	}
+	if anchor < caret {
+		.Some((anchor, caret))
+	} else {
+		.Some((caret, anchor))
+	}
+}
+
+/// True while the focused field `key` is being dragged.
+pub fn bloodbane.State.field_dragging(s: bloodbane.State, key: str) -> bool {
+	let id = bloodbane.id(key)
+	if !s.has_field_focus || s.field_focus != id {
+		return false
+	}
+	if bloodbane.row_of(s, id) is .Some(i) {
+		s.rows[i].dragging
+	} else {
+		false
+	}
+}
+
+/// Focuses field `key` with a collapsed caret at `index` (clamped by later updates/paint).
+pub fn bloodbane.focus_field_at(mut s: bloodbane.State, key: str, index: u64) {
+	let id = bloodbane.id(key)
+	let row = bloodbane.row_for(mut s, id)
+	let r = s.rows[row]
+	r.caret = index
+	r.anchor = index
+	r.dragging = false
+	s.rows[row] = r
+	bloodbane.focus_field(mut s, key)
+}
+
 priv const HOVER_SECONDS: f32 = 0.10f32
 priv const PRESS_SECONDS: f32 = 0.06f32
 
@@ -128,29 +186,90 @@ pub fn bloodbane.button_paint<P: bloodbane.Painter>(
 	)
 }
 
-/// Updates single-line field interaction state. Returns true when the field was pressed inside
-/// this frame; the caller owns focus and text editing.
-pub fn bloodbane.field_update(
+priv fn field_index_at<M: bloodbane.TextLayout>(
+	metrics: M,
+	rect: bloodbane.Rect,
+	style: bloodbane.FieldStyle,
+	pointer_x: f32,
+	text: str,
+) -> u64 {
+	let left = rect.x + style.pad_x
+	let right = rect.x + rect.w - style.pad_x
+	let px = pointer_x
+	if !px.is_finite() {
+		px = left
+	}
+	if px < left {
+		px = left
+	}
+	if px > right {
+		px = right
+	}
+	let x = px - left
+	if !(x > 0.0f32) {
+		return 0u64
+	}
+	bloodbane.TextLayout.caret_index_at(metrics, text, style.font_size, x)
+}
+
+priv fn clamp_index(i: u64, total: u64) -> u64 {
+	if i > total { total } else { i }
+}
+
+/// Updates single-line field focus, caret and mouse selection.
+///
+/// Pressing inside focuses the field and places a collapsed caret at the pointer; holding the
+/// pointer down and moving (even outside the rect, clamped to the field ends) selects text from
+/// the press anchor to the moving caret. Releasing keeps the selection. Returns true when the
+/// field was pressed inside this frame. The caller still owns text editing/key mapping.
+pub fn bloodbane.field_update<M: bloodbane.TextLayout>(
 	mut s: bloodbane.State,
+	metrics: M,
 	input: bloodbane.FrameInput,
 	key: str,
 	rect: bloodbane.Rect,
+	text: str,
+	style: bloodbane.FieldStyle,
 	enabled: bool,
 ) -> bool {
 	let id = bloodbane.id(key)
 	let row = bloodbane.row_for(mut s, id)
 	let r = s.rows[row]
+	let total = bloodbane.text_len(text)
+	r.caret = bloodbane.clamp_index(r.caret, total)
+	r.anchor = bloodbane.clamp_index(r.anchor, total)
 	let hovered = enabled && rect.contains(input.pointer_x, input.pointer_y)
 	let clicked = enabled && input.pointer_pressed && hovered
 	if !enabled {
 		r.hovered = false
 		r.pressed = false
+		r.dragging = false
 	} else {
 		r.hovered = hovered
 		r.pressed = hovered && input.pointer_down
-	}
-	if clicked {
-		bloodbane.focus_field(mut s, key)
+		if clicked {
+			let idx = bloodbane.field_index_at(metrics, rect, style, input.pointer_x, text)
+			r.caret = idx
+			r.anchor = idx
+			r.dragging = true
+			bloodbane.focus_field(mut s, key)
+		} else {
+			let focused = s.has_field_focus && s.field_focus == id
+			if focused && r.dragging {
+				if input.pointer_released || !input.pointer_down {
+					r.dragging = false
+				} else {
+					let idx = bloodbane.field_index_at(metrics, rect, style, input.pointer_x, text)
+					if idx != r.caret {
+						r.caret = idx
+						s.cursor_visible = true
+						s.cursor_elapsed = 0.0f32
+					}
+				}
+			} else if !focused {
+				r.dragging = false
+			}
+		}
 	}
 	let hover_target = if r.hovered { 1.0f32 } else { 0.0f32 }
 	let press_target = if r.pressed { 1.0f32 } else { 0.0f32 }
@@ -164,8 +283,8 @@ pub fn bloodbane.field_update(
 
 /// Draws a single-line field from the state recorded by `field_update`. Empty `text` shows
 /// `placeholder`; both are truncated to the field's inner width. Focus comes from
-/// `begin_frame`/`field_update`/`focus_field`; a focused field draws a blinking caret at
-/// the end of its text (or after `placeholder`'s start when empty).
+/// `begin_frame`/`field_update`/`focus_field`; a focused field draws its selection highlight
+/// and a blinking caret at its caret index (solid while dragging).
 pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 	mut p: P,
 	s: bloodbane.State,
@@ -178,6 +297,17 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 	let id = bloodbane.id(key)
 	let focused = s.has_field_focus && s.field_focus == id
 	let hover_t = bloodbane.hover_value(s, id)
+	let anchor: u64 = 0u64
+	let caret: u64 = 0u64
+	let dragging = false
+	if bloodbane.row_of(s, id) is .Some(i) {
+		anchor = s.rows[i].anchor
+		caret = s.rows[i].caret
+		dragging = s.rows[i].dragging
+	}
+	let total = bloodbane.text_len(text)
+	anchor = bloodbane.clamp_index(anchor, total)
+	caret = bloodbane.clamp_index(caret, total)
 	let base = if focused { style.focus_bg } else { style.bg }
 	let hover_col = bloodbane.Color.mix(base, style.text, 0.04f32)
 	let fill = bloodbane.Color.mix(base, hover_col, hover_t)
@@ -197,33 +327,56 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 	let shown = if has_text { text } else { placeholder }
 	let ink = if has_text { style.text } else { style.placeholder }.scale_alpha(alpha_scale)
 	let inner_w = rect.w - style.pad_x * 2.0f32
-	if inner_w > 0.0f32 {
-		let fitted = bloodbane.Painter.truncate(p, shown, style.font_size, inner_w)
-		let ty = rect.y + rect.h * 0.5f32 - bloodbane.Painter.text_center_offset(p, style.font_size)
-		bloodbane.Painter.text(
-			mut p,
-			rect.x + style.pad_x, ty, style.font_size, bloodbane.ALIGN_LEFT, fitted, ink,
-		)
-		if focused && s.cursor_visible {
-			let ink_w = if has_text { bloodbane.Painter.text_width(p, fitted, style.font_size) } else { 0.0f32 }
-			let cx = rect.x + style.pad_x + ink_w + 1.0f32
-			let max_x = rect.x + rect.w - style.pad_x - bloodbane.CURSOR_WIDTH
-			if cx > max_x {
-				cx = max_x
-			}
-			let min_x = rect.x + style.pad_x
-			if cx < min_x {
-				cx = min_x
-			}
-			let cursor_h = style.font_size
-			let cy = rect.y + (rect.h - cursor_h) * 0.5f32
+	if !(inner_w > 0.0f32) {
+		return ()
+	}
+	let inner_left = rect.x + style.pad_x
+	let line_offset = bloodbane.Painter.text_center_offset(p, style.font_size)
+	let ty = rect.y + rect.h * 0.5f32 - line_offset
+	if focused && anchor != caret {
+		let start = if anchor < caret { anchor } else { caret }
+		let end = if anchor < caret { caret } else { anchor }
+		let sx0 = bloodbane.Painter.caret_x(p, text, style.font_size, start)
+		let sx1 = bloodbane.Painter.caret_x(p, text, style.font_size, end)
+		if sx0 < 0.0f32 { sx0 = 0.0f32 }
+		if sx1 < 0.0f32 { sx1 = 0.0f32 }
+		if sx0 > inner_w { sx0 = inner_w }
+		if sx1 > inner_w { sx1 = inner_w }
+		if sx1 > sx0 {
+			let sel_h = line_offset * 2.0f32
+			let sel_y = rect.y + rect.h * 0.5f32 - line_offset
+			let sel_color = style.selection_bg.scale_alpha(alpha_scale)
 			bloodbane.Painter.rect(
 				mut p,
-				cx, cy, bloodbane.CURSOR_WIDTH, cursor_h,
-				0.0f32,
-				ink,
+				inner_left + sx0, sel_y, sx1 - sx0, sel_h,
+				2.0f32,
+				sel_color,
 			)
 		}
+	}
+	let fitted = bloodbane.Painter.truncate(p, shown, style.font_size, inner_w)
+	bloodbane.Painter.text(
+		mut p,
+		inner_left, ty, style.font_size, bloodbane.ALIGN_LEFT, fitted, ink,
+	)
+	if focused && (s.cursor_visible || dragging) {
+		let cx_off = bloodbane.Painter.caret_x(p, text, style.font_size, caret)
+		let cx = inner_left + cx_off + 1.0f32
+		let max_x = rect.x + rect.w - style.pad_x - bloodbane.CURSOR_WIDTH
+		if cx > max_x {
+			cx = max_x
+		}
+		if cx < inner_left {
+			cx = inner_left
+		}
+		let cursor_h = style.font_size
+		let cy = rect.y + (rect.h - cursor_h) * 0.5f32
+		bloodbane.Painter.rect(
+			mut p,
+			cx, cy, bloodbane.CURSOR_WIDTH, cursor_h,
+			0.0f32,
+			ink,
+		)
 	}
 }
 
