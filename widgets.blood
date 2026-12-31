@@ -149,6 +149,9 @@ pub fn bloodbane.field_update(
 		r.hovered = hovered
 		r.pressed = hovered && input.pointer_down
 	}
+	if clicked {
+		bloodbane.focus_field(mut s, key)
+	}
 	let hover_target = if r.hovered { 1.0f32 } else { 0.0f32 }
 	let press_target = if r.pressed { 1.0f32 } else { 0.0f32 }
 	r.hover.retarget(hover_target, bloodbane.HOVER_SECONDS)
@@ -160,7 +163,9 @@ pub fn bloodbane.field_update(
 }
 
 /// Draws a single-line field from the state recorded by `field_update`. Empty `text` shows
-/// `placeholder`; both are truncated to the field's inner width.
+/// `placeholder`; both are truncated to the field's inner width. Focus comes from
+/// `begin_frame`/`field_update`/`focus_field`; a focused field draws a blinking caret at
+/// the end of its text (or after `placeholder`'s start when empty).
 pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 	mut p: P,
 	s: bloodbane.State,
@@ -169,9 +174,9 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 	text: str,
 	placeholder: str,
 	style: bloodbane.FieldStyle,
-	focused: bool,
 ) {
 	let id = bloodbane.id(key)
+	let focused = s.has_field_focus && s.field_focus == id
 	let hover_t = bloodbane.hover_value(s, id)
 	let base = if focused { style.focus_bg } else { style.bg }
 	let hover_col = bloodbane.Color.mix(base, style.text, 0.04f32)
@@ -199,6 +204,26 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 			mut p,
 			rect.x + style.pad_x, ty, style.font_size, bloodbane.ALIGN_LEFT, fitted, ink,
 		)
+		if focused && s.cursor_visible {
+			let ink_w = if has_text { bloodbane.Painter.text_width(p, fitted, style.font_size) } else { 0.0f32 }
+			let cx = rect.x + style.pad_x + ink_w + 1.0f32
+			let max_x = rect.x + rect.w - style.pad_x - bloodbane.CURSOR_WIDTH
+			if cx > max_x {
+				cx = max_x
+			}
+			let min_x = rect.x + style.pad_x
+			if cx < min_x {
+				cx = min_x
+			}
+			let cursor_h = style.font_size
+			let cy = rect.y + (rect.h - cursor_h) * 0.5f32
+			bloodbane.Painter.rect(
+				mut p,
+				cx, cy, bloodbane.CURSOR_WIDTH, cursor_h,
+				0.0f32,
+				ink,
+			)
+		}
 	}
 }
 

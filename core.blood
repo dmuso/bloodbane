@@ -117,10 +117,65 @@ pub struct bloodbane.Row {
 /// Per-screen widget state. Keep one `State` per screen and reuse it across frames.
 pub struct bloodbane.State {
 	pub rows: Vec<bloodbane.Row> = []
+	/// Id of the focused text field (`has_field_focus == true`).
+	pub field_focus: u64 = 0u64
+	pub has_field_focus: bool = false
+	/// True while the focused field's caret should draw; toggled by `begin_frame`.
+	pub cursor_visible: bool = true
+	pub cursor_elapsed: f32 = 0.0f32
 }
 
 pub fn bloodbane.State.new() -> bloodbane.State {
 	bloodbane.State {}
+}
+
+/// Half of the caret blink period in seconds (on, then off).
+pub const bloodbane.CURSOR_BLINK_HALF_SECONDS: f32 = 0.53f32
+/// Caret bar width in logical units.
+pub const bloodbane.CURSOR_WIDTH: f32 = 2.0f32
+
+/// Call once per frame before widget updates. Advances the focused field's caret blink
+/// using `input.dt`, and clears field focus on any pointer press; a field pressed this
+/// frame re-focuses itself in `field_update`, so clicking another field moves focus and
+/// clicking anywhere else leaves no focused field.
+pub fn bloodbane.begin_frame(mut s: bloodbane.State, input: bloodbane.FrameInput) {
+	if input.pointer_pressed {
+		bloodbane.clear_field_focus(mut s)
+		return ()
+	}
+	if !s.has_field_focus {
+		return ()
+	}
+	if !input.dt.is_finite() || !(input.dt > 0.0f32) {
+		return ()
+	}
+	let dt = if input.dt > 1.0f32 { 1.0f32 } else { input.dt }
+	s.cursor_elapsed = s.cursor_elapsed + dt
+	if s.cursor_elapsed >= bloodbane.CURSOR_BLINK_HALF_SECONDS {
+		s.cursor_elapsed = s.cursor_elapsed - bloodbane.CURSOR_BLINK_HALF_SECONDS
+		s.cursor_visible = !s.cursor_visible
+	}
+}
+
+/// Clears text-field focus (no field is highlighted and no caret draws).
+pub fn bloodbane.clear_field_focus(mut s: bloodbane.State) {
+	s.has_field_focus = false
+	s.field_focus = 0u64
+	s.cursor_visible = true
+	s.cursor_elapsed = 0.0f32
+}
+
+/// Moves text-field focus to the field with `key`, showing its caret.
+pub fn bloodbane.focus_field(mut s: bloodbane.State, key: str) {
+	s.has_field_focus = true
+	s.field_focus = bloodbane.id(key)
+	s.cursor_visible = true
+	s.cursor_elapsed = 0.0f32
+}
+
+/// True when the field with `key` currently owns focus.
+pub fn bloodbane.State.is_field_focused(s: bloodbane.State, key: str) -> bool {
+	s.has_field_focus && s.field_focus == bloodbane.id(key)
 }
 
 /// Stable 64-bit widget id from a key. The same key must be passed to update and paint.

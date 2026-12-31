@@ -13,8 +13,13 @@ small `bloodbane.Painter` trait, and interaction/animation state lives in a
   `button_update` / `field_update` consume pointer input and advance the
   hover/press animations; `button_paint` / `field_paint` draw from that state.
 - A button clicks on release inside after a press inside; `ControlState.activate`
-  activates directly (keyboard activation gated by the caller). Fields report a
-  press inside so the caller owns focus and text editing.
+  activates directly (keyboard activation gated by the caller). Fields own focus
+  in `State`: call `begin_frame(state, input)` once per frame before widgets; any
+  pointer press clears field focus and a press inside a field re-focuses it, so
+  clicking anywhere outside loses focus/highlight. Focused fields draw a blinking
+  caret at the end of their text (`CURSOR_BLINK_HALF_SECONDS`, stepped from
+  `input.dt` in `begin_frame`). `focus_field`, `clear_field_focus` and
+  `State.is_field_focused` move/query focus; the caller still owns text editing.
 - Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
   draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
 - Styling is centralised in `bloodbane.Theme`: `Theme.dark()` holds palette
@@ -41,7 +46,8 @@ small `bloodbane.Painter` trait, and interaction/animation state lives in a
 // One State per screen, reused across frames.
 let state = bloodbane.State.new()
 
-// Update (per frame):
+// Update (per frame): advance caret blink and clear field focus on pointer presses.
+bloodbane.begin_frame(mut state, ui_input)
 let clicked = bloodbane.button_update(
     mut state, ui_input, "save", rect,
     bloodbane.ControlState { enabled: true, activate: enter },
@@ -58,7 +64,7 @@ bloodbane.button_paint(
 )
 bloodbane.field_paint(
     mut painter, state, "name", field_rect, value, "(empty)",
-    bloodbane.FieldStyle {}, focused,
+    bloodbane.Theme.field(bloodbane.Theme.dark()),
 )
 ```
 

@@ -150,10 +150,12 @@ test "toggle paint uses the active fill and field shows placeholder then text" {
 		placeholder: bloodbane.Color.rgb(0.5f32, 0.5f32, 0.5f32),
 	}
 	let empty = bloodbane.Recorder {}
-	bloodbane.field_paint(mut empty, s, "fld", r, "", "(empty)", field_style, false)
+	bloodbane.field_paint(mut empty, s, "fld", r, "", "(empty)", field_style)
 	assert(empty.texts[0] == "(empty)")
+	let focused_state = bloodbane.State.new()
+	bloodbane.focus_field(mut focused_state, "fld")
 	let filled = bloodbane.Recorder {}
-	bloodbane.field_paint(mut filled, s, "fld", r, "Ada", "(empty)", field_style, true)
+	bloodbane.field_paint(mut filled, focused_state, "fld", r, "Ada", "(empty)", field_style)
 	assert(filled.texts[0] == "Ada")
 	assert(filled.colors[0].g > empty.colors[0].g + 0.1f32)
 }
@@ -188,6 +190,67 @@ test "panels and fitted labels route through the painter" {
 	assert(rw == 1u64)
 }
 
+priv fn tests_cursor_rects(rec: bloodbane.Recorder) -> u64 {
+	let n: u64 = 0u64
+	for i in 0..rec.rects.len() {
+		if std.f32.abs(rec.rects[i].w - bloodbane.CURSOR_WIDTH) < 0.01f32 {
+			n += 1u64
+		}
+	}
+	n
+}
+
+priv fn tests_cursor_x(rec: bloodbane.Recorder) -> f32 {
+	for i in 0..rec.rects.len() {
+		if std.f32.abs(rec.rects[i].w - bloodbane.CURSOR_WIDTH) < 0.01f32 {
+			return rec.rects[i].x
+		}
+	}
+	-1.0f32
+}
+
+test "field focus clears on a click outside and draws a blinking caret when focused" {
+	let s = bloodbane.State.new()
+	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 120.0f32, 28.0f32)
+	let style = bloodbane.FieldStyle { font_size: 16.0f32 }
+	let press_inside = bloodbane.tests_press(5.0f32, 5.0f32)
+	bloodbane.begin_frame(mut s, press_inside)
+	assert(bloodbane.field_update(mut s, press_inside, "fld", r, true))
+	assert(bloodbane.State.is_field_focused(s, "fld"))
+	let rec = bloodbane.Recorder {}
+	bloodbane.field_paint(mut rec, s, "fld", r, "Ada", "(empty)", style)
+	assert(bloodbane.tests_cursor_rects(rec) == 1u64)
+	let cursor_x = bloodbane.tests_cursor_x(rec)
+	assert(cursor_x > style.pad_x)
+	// Half a blink period each way: hidden, then visible again.
+	let step = bloodbane.FrameInput { dt: bloodbane.CURSOR_BLINK_HALF_SECONDS }
+	bloodbane.begin_frame(mut s, step)
+	let rec2 = bloodbane.Recorder {}
+	bloodbane.field_paint(mut rec2, s, "fld", r, "Ada", "(empty)", style)
+	assert(bloodbane.tests_cursor_rects(rec2) == 0u64)
+	bloodbane.begin_frame(mut s, step)
+	let rec3 = bloodbane.Recorder {}
+	bloodbane.field_paint(mut rec3, s, "fld", r, "Ada", "(empty)", style)
+	assert(bloodbane.tests_cursor_rects(rec3) == 1u64)
+	// Pointer press outside clears focus; a click elsewhere does not restore it.
+	let outside = bloodbane.tests_press(200.0f32, 200.0f32)
+	bloodbane.begin_frame(mut s, outside)
+	assert(!bloodbane.State.is_field_focused(s, "fld"))
+	assert(!bloodbane.field_update(mut s, outside, "fld", r, true))
+	assert(!bloodbane.State.is_field_focused(s, "fld"))
+	let rec4 = bloodbane.Recorder {}
+	bloodbane.field_paint(mut rec4, s, "fld", r, "Ada", "(empty)", style)
+	assert(bloodbane.tests_cursor_rects(rec4) == 0u64)
+	// Pressing inside refocuses and shows the caret at the text start when empty.
+	let p2 = bloodbane.tests_press(5.0f32, 5.0f32)
+	bloodbane.begin_frame(mut s, p2)
+	assert(bloodbane.field_update(mut s, p2, "fld", r, true))
+	let rec5 = bloodbane.Recorder {}
+	bloodbane.field_paint(mut rec5, s, "fld", r, "", "(empty)", style)
+	assert(bloodbane.tests_cursor_rects(rec5) == 1u64)
+	assert(bloodbane.tests_cursor_x(rec5) == style.pad_x + 1.0f32)
+}
+
 test "button and field labels centre on their rect using the painter line offset" {
 	let s = bloodbane.State.new()
 	let r = bloodbane.Rect.new(10.0f32, 20.0f32, 80.0f32, 40.0f32)
@@ -197,7 +260,7 @@ test "button and field labels centre on their rect using the painter line offset
 	assert(rec.text_ys[0] == 20.0f32 + 20.0f32 - 14.0f32)
 	let field_style = bloodbane.FieldStyle { font_size: 20.0f32, pad_x: 8.0f32 }
 	let rec2 = bloodbane.Recorder { center_ratio: 0.7f32 }
-	bloodbane.field_paint(mut rec2, s, "f", r, "Ada", "(empty)", field_style, false)
+	bloodbane.field_paint(mut rec2, s, "f", r, "Ada", "(empty)", field_style)
 	assert(rec2.text_ys[0] == 20.0f32 + 20.0f32 - 14.0f32)
 }
 
