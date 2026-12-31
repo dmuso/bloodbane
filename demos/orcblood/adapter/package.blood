@@ -1,0 +1,9 @@
+Package {
+	name: "bloodbane_orcblood"
+	version: "0.1.0"
+	caps: []
+	deps: [
+		Dep { name: "kit" }
+		Dep { name: "bloodbane" }
+	]
+}

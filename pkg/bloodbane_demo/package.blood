@@ -1,0 +1,8 @@
+Package {
+	name: "bloodbane_demo"
+	version: "0.1.0"
+	caps: []
+	deps: [
+		Dep { name: "bloodbane" }
+	]
+}

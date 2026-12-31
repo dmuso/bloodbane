@@ -1,0 +1,173 @@
+namespace bloodbane_render
+
+/// Font-only `bloodbane.TextLayout` used by field pointer/selection updates without a draw pass.
+pub struct bloodbane_render.TextMetrics {
+	pub font: render.FontAtlas
+}
+
+/// Wraps a font atlas as a `bloodbane.TextLayout` (clone once per screen, not per frame).
+pub fn bloodbane_render.text_metrics(font: render.FontAtlas) -> bloodbane_render.TextMetrics {
+	bloodbane_render.TextMetrics { font: font.clone() }
+}
+
+priv fn utf8_len(cp: u32) -> u64 {
+	if cp <= 0x7Fu32 {
+		1u64
+	} else if cp <= 0x7FFu32 {
+		2u64
+	} else if cp <= 0xFFFFu32 {
+		3u64
+	} else {
+		4u64
+	}
+}
+
+/// UTF-8 byte offset of the first `index` codepoints of `text`.
+priv fn prefix_end(text: str, index: u64) -> u64 {
+	let count: u64 = 0u64
+	let bytes: u64 = 0u64
+	for ch in text.chars() {
+		if count >= index {
+			break ()
+		}
+		bytes += bloodbane_render.utf8_len(ch)
+		count += 1u64
+	}
+	bytes
+}
+
+priv fn caret_x_for(font: render.FontAtlas, text: str, size: f32, index: u64) -> f32 {
+	if !size.is_finite() || !(size > 0.0f32) || index == 0u64 {
+		return 0.0f32
+	}
+	let end = bloodbane_render.prefix_end(text, index)
+	if end == 0u64 {
+		return 0.0f32
+	}
+	render.measure_text_px(font, text[0u64..end], size)
+}
+
+/// Nearest caret boundary to offset `x`: compares against midpoints between adjacent caret
+/// positions, so clicking either half of a glyph snaps to the closer boundary.
+priv fn caret_index_for(font: render.FontAtlas, text: str, size: f32, x: f32) -> u64 {
+	if !x.is_finite() || !(x > 0.0f32) || !size.is_finite() || !(size > 0.0f32) {
+		return 0u64
+	}
+	let total = bloodbane.text_len(text)
+	if total == 0u64 {
+		return 0u64
+	}
+	let total_w = render.measure_text_px(font, text, size)
+	if x >= total_w {
+		return total
+	}
+	let prev_idx: u64 = 0u64
+	let prev_x: f32 = 0.0f32
+	let count: u64 = 0u64
+	let bytes: u64 = 0u64
+	for ch in text.chars() {
+		bytes += bloodbane_render.utf8_len(ch)
+		count += 1u64
+		let w = render.measure_text_px(font, text[0u64..bytes], size)
+		let mid = (prev_x + w) * 0.5f32
+		if x < mid {
+			return prev_idx
+		}
+		prev_idx = count
+		prev_x = w
+	}
+	total
+}
+
+priv fn center_offset_for(font: render.FontAtlas, size: f32) -> f32 {
+	let span = font.ascent_ratio - font.descent_ratio
+	let safe = if span.is_finite() && span > 0.0f32 { span } else { 1.0f32 }
+	safe * size * 0.5f32
+}
+
+impl bloodbane.TextLayout for bloodbane_render.TextMetrics {
+	fn text_width(p: bloodbane_render.TextMetrics, text: str, size: f32) -> f32 {
+		render.measure_text_px(p.font, text, size)
+	}
+	fn text_center_offset(p: bloodbane_render.TextMetrics, size: f32) -> f32 {
+		bloodbane_render.center_offset_for(p.font, size)
+	}
+	fn caret_x(p: bloodbane_render.TextMetrics, text: str, size: f32, index: u64) -> f32 {
+		bloodbane_render.caret_x_for(p.font, text, size, index)
+	}
+	fn caret_index_at(p: bloodbane_render.TextMetrics, text: str, size: f32, x: f32) -> u64 {
+		bloodbane_render.caret_index_for(p.font, text, size, x)
+	}
+}
+
+/// `bloodbane.Painter` backed by Bloody's `render.Draw2D` and a font atlas.
+///
+/// Create one per draw pass around the builder, draw through `bloodbane.*`, then call
+/// `render.Draw2D.flush_into(mut painter.draw, mut rw)` on the same painter.
+pub struct bloodbane_render.UiPainter {
+	pub draw: render.Draw2D
+	pub font: render.FontAtlas
+}
+
+pub fn bloodbane_render.ui_painter(draw: render.Draw2D, font: render.FontAtlas) -> bloodbane_render.UiPainter {
+	bloodbane_render.UiPainter { draw: draw.clone(), font: font.clone() }
+}
+
+priv fn text_align(align: u32) -> u32 {
+	if align == bloodbane.ALIGN_CENTER {
+		render.TEXT_ALIGN_CENTER
+	} else if align == bloodbane.ALIGN_RIGHT {
+		render.TEXT_ALIGN_RIGHT
+	} else {
+		render.TEXT_ALIGN_LEFT
+	}
+}
+
+impl bloodbane.TextLayout for bloodbane_render.UiPainter {
+	fn text_width(p: bloodbane_render.UiPainter, text: str, size: f32) -> f32 {
+		render.measure_text_px(p.font, text, size)
+	}
+	fn text_center_offset(p: bloodbane_render.UiPainter, size: f32) -> f32 {
+		bloodbane_render.center_offset_for(p.font, size)
+	}
+	fn caret_x(p: bloodbane_render.UiPainter, text: str, size: f32, index: u64) -> f32 {
+		bloodbane_render.caret_x_for(p.font, text, size, index)
+	}
+	fn caret_index_at(p: bloodbane_render.UiPainter, text: str, size: f32, x: f32) -> u64 {
+		bloodbane_render.caret_index_for(p.font, text, size, x)
+	}
+}
+
+impl bloodbane.Painter for bloodbane_render.UiPainter {
+	fn rect(mut p: bloodbane_render.UiPainter, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
+		render.Draw2D.rounded_rect(
+			mut p.draw,
+			x, y, w, h, radius,
+			render.Color.rgba(color.r, color.g, color.b, color.a),
+		)
+	}
+	fn text(mut p: bloodbane_render.UiPainter, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
+		render.Draw2D.text_with_font(
+			mut p.draw,
+			p.font,
+			x, y, size, bloodbane_render.text_align(align), text,
+			render.Color.rgba(color.r, color.g, color.b, color.a),
+		)
+	}
+	fn text_width(p: bloodbane_render.UiPainter, text: str, size: f32) -> f32 {
+		bloodbane.TextLayout.text_width(p, text, size)
+	}
+	fn truncate(p: bloodbane_render.UiPainter, text: str, size: f32, max_width: f32) -> str {
+		let (shown, _) = render.measure_and_truncate_px(p.font, text, size, max_width)
+		shown
+	}
+	fn text_center_offset(p: bloodbane_render.UiPainter, size: f32) -> f32 {
+		bloodbane.TextLayout.text_center_offset(p, size)
+	}
+	fn caret_x(p: bloodbane_render.UiPainter, text: str, size: f32, index: u64) -> f32 {
+		bloodbane.TextLayout.caret_x(p, text, size, index)
+	}
+	fn caret_index_at(p: bloodbane_render.UiPainter, text: str, size: f32, x: f32) -> u64 {
+		bloodbane.TextLayout.caret_index_at(p, text, size, x)
+	}
+}

@@ -1,0 +1,74 @@
+/// Bloodbane UI demo for ORC BLOOD.
+///
+/// The game steps the shared Bloodbane scripted timeline every 5 ticks (12 fps at OrcBlood's 60 Hz)
+/// and paints the demo through `bloodbane_orcblood.OrcWordsPainter`, which records into `kit.Words`.
+namespace game
+
+const TICKS_PER_FRAME: u32 = 5u32
+const DEMO_UNIT: f32 = 3.6f32
+
+pub struct Play {
+	demo: bloodbane_demo.Demo
+	ticks: u32 = 0u32
+}
+
+impl kit.Game for Play {
+	fn about() -> kit.About {
+		kit.about("Bloodbane UI Demo")
+	}
+
+	fn meshes(level: u32) -> Vec<kit.Mesh> {
+		let _ = level
+		[]
+	}
+
+	fn start(seed: u64, level: u32) -> Self {
+		let _ = seed
+		let _ = level
+		Play {
+			demo: bloodbane_demo.demo_new(),
+			ticks: 0u32,
+		}
+	}
+
+	fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {
+		let _ = i
+		let _ = s
+		g.ticks += 1u32
+		if g.ticks % TICKS_PER_FRAME == 0u32 {
+			let frame = (g.ticks / TICKS_PER_FRAME).to_u64()
+			if frame < bloodbane_demo.DEMO_FRAMES {
+				let metrics = bloodbane_orcblood.orc_metrics(DEMO_UNIT)
+				bloodbane_demo.demo_step(mut g.demo, metrics, frame)
+			}
+		}
+	}
+
+	fn draw(g: Self, mut p: kit.Picture) {
+		let painter = bloodbane_orcblood.words_painter(kit.Words.new(), DEMO_UNIT)
+		bloodbane_demo.demo_paint(mut painter, g.demo)
+		p.words = painter.words
+	}
+
+	fn state(g: Self) -> kit.State {
+		let _ = g
+		kit.State.Playing
+	}
+
+	fn numbers(g: Self, mut n: kit.Numbers) {
+		n.number("save", g.demo.save_clicks.to_f32())
+		n.number("cancel", g.demo.cancel_clicks.to_f32())
+		n.number("disabled", g.demo.disabled_clicks.to_f32())
+		n.word("sound", if g.demo.sound_on { "on" } else { "off" })
+		n.word("name", if g.demo.name == "Bloodbane" { "Bloodbane" } else if g.demo.name.is_empty() { "empty" } else { "other" })
+		n.word("filter", if g.demo.filter == "panel" { "panel" } else if g.demo.filter.is_empty() { "empty" } else { "other" })
+		n.word("selection", if g.demo.selection_seen { "seen" } else { "missed" })
+		n.word("blur", if g.demo.blur_seen { "seen" } else { "missed" })
+		n.word("checks", if bloodbane_demo.demo_verify(g.demo) { "passed" } else { "failed" })
+	}
+
+	fn auto(g: Self) -> Option<kit.Moves> {
+		let _ = g
+		.None
+	}
+}

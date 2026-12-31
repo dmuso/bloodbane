@@ -1,0 +1,70 @@
+/// Bloodbane UI demo film for Bloodshot.
+///
+/// Recomputes the shared deterministic Bloodbane timeline for the requested frame, records the
+/// component paint commands through `bloodbane_bloodshot`, and replays them into a 640x360 stage.
+namespace bloodshot.bloodbane_demo
+
+@derive(Copy)
+pub struct DemoRig {}
+
+impl bloodshot.Painter for DemoRig {
+	fn draw(r: DemoRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+		let _ = r
+		let metrics = bloodshot.bloodbane_adapter.new_recorder()
+		let demo = bloodbane_demo.demo_new()
+		let last = if sample.frame >= bloodbane_demo.DEMO_FRAMES {
+			bloodbane_demo.DEMO_FRAMES - 1u64
+		} else {
+			sample.frame
+		}
+		for frame in 0u64..(last + 1u64) {
+			bloodbane_demo.demo_step(mut demo, metrics, frame)
+		}
+		let rec = bloodshot.bloodbane_adapter.new_recorder()
+		bloodbane_demo.demo_paint(mut rec, demo)
+		let ink = ui.Color.srgb(9u8, 14u8, 12u8, 1.0)
+		let root_st = v.style(ui.Style { bg: .Some(ink) })
+		v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+			bloodshot.bloodbane_adapter.paint_into(rec, mut v, mut stage)
+		}
+	}
+}
+
+priv fn build_scene() -> bloodshot.Scene<DemoRig> {
+	// Fail the film before rendering if the scripted Bloodbane interactions regress.
+	let metrics = bloodshot.bloodbane_adapter.new_recorder()
+	let final_demo = bloodbane_demo.demo_new()
+	for frame in 0u64..bloodbane_demo.DEMO_FRAMES {
+		bloodbane_demo.demo_step(mut final_demo, metrics, frame)
+	}
+	assert(bloodbane_demo.demo_verify(final_demo))
+	let duration = bloodshot.sec(6.0)
+	bloodshot.Scene<DemoRig> {
+		title: "Bloodbane UI Demo",
+		spec: bloodshot.CanvasSpec {
+			width_px: bloodshot.EvenPx(640u32),
+			height_px: bloodshot.EvenPx(360u32),
+			fps: bloodshot.Fps(bloodbane_demo.DEMO_FPS),
+			scale: bloodshot.BackingScale.OneX,
+			shutter_samples: bloodshot.SubSamples(1u8),
+			shutter_deg: bloodshot.ShutterDeg(0u16),
+			..bloodshot.CanvasSpec.hd1080p60(),
+		},
+		duration_ns: duration,
+		rig: DemoRig {},
+		tl: bloodshot.CompiledTimeline {
+			tracks: [],
+			segs: [],
+			beats: [],
+			duration_ns: duration,
+		},
+		audio: [],
+		auto_glide: false,
+	}
+}
+
+pub fn main() -> u8 {
+	provide { bloodshot.FilmHost } {
+		bloodshot.run_cli(bloodshot.bloodbane_demo.build_scene())
+	}
+}

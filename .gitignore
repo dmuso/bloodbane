@@ -1,0 +1,8 @@
+/target/
+/.direnv/
+/.envrc.local
+*.log
+.DS_Store
+.Blood/
+/vendor/
+/node_modules/

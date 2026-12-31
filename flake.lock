@@ -1,0 +1,81 @@
+{
+  "nodes": {
+    "bloodshot": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798757600,
+        "narHash": "sha256-lfa2I//dqTWID+SQaiHH6jXvgNqJLoscTTF/HWioC9g=",
+        "owner": "anomalyco",
+        "repo": "bloodshot",
+        "rev": "bf05ce1d2d63a27b1e9570b5a6318e2edc26ff66",
+        "type": "github"
+      },
+      "original": {
+        "owner": "anomalyco",
+        "repo": "bloodshot",
+        "rev": "bf05ce1d2d63a27b1e9570b5a6318e2edc26ff66",
+        "type": "github"
+      }
+    },
+    "bloody": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798721237,
+        "narHash": "sha256-xEk1upokmAPMbH/9wb/MaNlCMZDSv8igzznFHRLVRwg=",
+        "owner": "devteapot",
+        "repo": "bloody",
+        "rev": "5276a14e734b9f376348e4e9bfa5696304ebf960",
+        "type": "github"
+      },
+      "original": {
+        "owner": "devteapot",
+        "repo": "bloody",
+        "rev": "5276a14e734b9f376348e4e9bfa5696304ebf960",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798585937,
+        "narHash": "sha256-cFFBlN1oB3vUYCTO5xXnLITRXejvLt/Nu7qx63hJFRs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "orcblood": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798757222,
+        "narHash": "sha256-TA8Rytqd/puMoNwdMotf0YK/2DjOxdZ6bq5WGM+p5Fo=",
+        "owner": "TheOrcDev",
+        "repo": "orc-blood",
+        "rev": "31b3d3d1866ac0017a0aaee17a5536e9d16163b8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "TheOrcDev",
+        "repo": "orc-blood",
+        "rev": "31b3d3d1866ac0017a0aaee17a5536e9d16163b8",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "bloodshot": "bloodshot",
+        "bloody": "bloody",
+        "nixpkgs": "nixpkgs",
+        "orcblood": "orcblood"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

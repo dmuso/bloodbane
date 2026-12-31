@@ -1,0 +1,216 @@
+namespace bloodbane_bloody_demo
+
+/// Reserved texture slot for the bundled Noto Sans SDF atlas.
+const UI_FONT_SLOT: u32 = 520u32
+
+priv struct bloodbane_bloody_demo.Options {
+	pub out_dir: str
+	pub frames: u64
+	pub width: u32
+	pub height: u32
+}
+
+fn parse_u32_arg(raw: str) -> Option<u32> {
+	try {
+		.Some(std.num.parse_u32(raw)?)
+	} catch {
+		std.Malformed { .. } | std.Overflow { .. } => .None,
+	}
+}
+
+fn parse_u64_arg(raw: str) -> Option<u64> {
+	try {
+		.Some(std.num.parse_u64(raw)?)
+	} catch {
+		std.Malformed { .. } | std.Overflow { .. } => .None,
+	}
+}
+
+priv fn parse_options(args: Vec<str>) -> Option<bloodbane_bloody_demo.Options> {
+	if args.is_empty() {
+		return .None
+	}
+	let out_dir = args[0u64].clone()
+	let frames = bloodbane_demo.DEMO_FRAMES
+	let width = bloodbane_demo.DEMO_WIDTH.to_u32()
+	let height = bloodbane_demo.DEMO_HEIGHT.to_u32()
+	let i: u64 = 1u64
+	while i < args.len() {
+		let arg = args[i]
+		if i + 1u64 >= args.len() {
+			return .None
+		}
+		let value = args[i + 1u64]
+		if arg == "--frames" {
+			let .Some(parsed) = bloodbane_bloody_demo.parse_u64_arg(value) else { return .None }
+			if parsed == 0u64 || parsed > 600u64 {
+				return .None
+			}
+			frames = parsed
+		} else if arg == "--width" {
+			let .Some(parsed) = bloodbane_bloody_demo.parse_u32_arg(value) else { return .None }
+			if parsed == 0u32 || parsed > 4096u32 {
+				return .None
+			}
+			width = parsed
+		} else if arg == "--height" {
+			let .Some(parsed) = bloodbane_bloody_demo.parse_u32_arg(value) else { return .None }
+			if parsed == 0u32 || parsed > 4096u32 {
+				return .None
+			}
+			height = parsed
+		} else {
+			return .None
+		}
+		i += 2u64
+	}
+	.Some(bloodbane_bloody_demo.Options {
+		out_dir: out_dir,
+		frames: frames,
+		width: width,
+		height: height,
+	})
+}
+
+fn frame_digits(index: u64) -> str {
+	if index < 10u64 { "000" } else if index < 100u64 { "00" } else if index < 1000u64 { "0" } else { "" }
+}
+
+fn frame_name(index: u64) -> str {
+	"frame_${bloodbane_bloody_demo.frame_digits(index)}${index}.png"
+}
+
+fn render_demo_world(
+	demo: bloodbane_demo.Demo,
+	atlas: render.FontAtlas,
+	texture: assets.TextureData,
+	texture_hash: u64,
+	width: u32,
+	height: u32,
+) -> render.RenderWorld {
+	let rw = render.RenderWorld.new()
+	let _ = rw.register_reserved_texture(
+		UI_FONT_SLOT,
+		texture.clone(),
+		render.ReservedTextureOptions {
+			sampler: .LinearClamp,
+			hash: texture_hash,
+		},
+	)
+	let draw = render.Draw2D.new_viewport(width.to_f32(), height.to_f32())
+	render.Draw2D.scale(
+		mut draw,
+		width.to_f32() / bloodbane_demo.DEMO_WIDTH,
+		height.to_f32() / bloodbane_demo.DEMO_HEIGHT,
+	)
+	let painter = bloodbane_render.ui_painter(draw, atlas)
+	bloodbane_demo.demo_paint(mut painter, demo)
+	render.Draw2D.flush_into(mut painter.draw, mut rw)
+	rw
+}
+
+priv fn render_demo(
+	options: bloodbane_bloody_demo.Options,
+) -> bool needs { std.sys.Fs, std.sys.Stdio, gpu_native.NativeShim } fails { gpu_api.Error, std.sys.IoError } {
+	let dev = gpu_native.device_init_headless(false)?
+	defer gpu_native.device_shutdown(dev)
+	provide { gpu_native.Gpu.Native(dev) } {
+		let caps = gpu_api.Gpu.capabilities()
+		std.sys.Fs.make_dir_all(options.out_dir)?
+		let (atlas, texture) = render.default_font(UI_FONT_SLOT)
+		let texture_hash = render.hash_texture_data(texture)
+		let metrics = bloodbane_render.text_metrics(atlas)
+		let batch_cache = render.Batch2DCache.init()?
+		defer render.Batch2DCache.destroy(move batch_cache)
+		let target = gpu_api.Gpu.create_texture(gpu_api.TextureDesc {
+			width: options.width,
+			height: options.height,
+			format: .Rgba8Unorm,
+			usage: gpu_api.TEX_RENDER_ATTACHMENT | gpu_api.TEX_COPY_SRC,
+		})?
+		defer gpu_api.Gpu.destroy_texture(move target)
+		let scratch = render.FrameScratch2D.new()
+		let demo = bloodbane_demo.demo_new()
+		for frame in 0u64..options.frames {
+			bloodbane_demo.demo_step(mut demo, metrics, frame)
+			let rw = bloodbane_bloody_demo.render_demo_world(
+				demo,
+				atlas,
+				texture,
+				texture_hash,
+				options.width,
+				options.height,
+			)
+			let rgba = render.render_2d_offscreen_cached(
+				mut batch_cache,
+				target,
+				rw,
+				mut scratch,
+				options.width,
+				options.height,
+			)?
+			if rgba.len() != options.width.to_u64() * options.height.to_u64() * 4u64 {
+				std.sys.Stdio.eprintln("bloody e2e: unexpected readback size")
+				return false
+			}
+			let png = render.encode_png_rgba8(options.width, options.height, rgba.view_of())
+			// Each PNG is a separate offscreen target; keep the texture alive across frames.
+			if png.is_empty() {
+				std.sys.Stdio.eprintln("bloody e2e: PNG encode failed")
+				return false
+			}
+			std.sys.Fs.write(std.path.join(options.out_dir, bloodbane_bloody_demo.frame_name(frame)), png)?
+		}
+		let errs = gpu_native.device_error_count(dev)
+		let checks = bloodbane_demo.demo_summary(demo)
+		std.sys.Stdio.write_out(
+			"bloody e2e backend=${caps.backend_name} frames=${options.frames} width=${options.width} height=${options.height} wgpu_errors=${errs} ${checks}\n",
+		)?
+		errs == 0u32 && bloodbane_demo.demo_verify(demo)
+	}
+}
+
+pub fn main() -> u8 {
+	provide { std.sys.Host } {
+		provide { gpu_native.NativeShim } {
+			let args = std.os.args()
+			let parsed = bloodbane_bloody_demo.parse_options(args)
+			if parsed is .None {
+				let _ = std.sys.Stdio.eprintln(
+					"usage: bloodbane_bloody_demo OUT_DIR [--frames N] [--width W] [--height H]",
+				)
+				return 2u8
+			}
+			let .Some(options) = parsed else { return 2u8 }
+			let ok = try {
+				bloodbane_bloody_demo.render_demo(options)?
+			} catch {
+				gpu_api.Error.InvalidHandle => {
+					let _ = std.sys.Stdio.eprintln("bloody e2e: GPU invalid handle")
+					false
+				}
+				gpu_api.Error.BadState => {
+					let _ = std.sys.Stdio.eprintln("bloody e2e: GPU bad state")
+					false
+				}
+				gpu_api.Error.SwapchainOutdated => {
+					let _ = std.sys.Stdio.eprintln("bloody e2e: GPU swapchain outdated")
+					false
+				}
+				gpu_api.Error.SwapchainOccluded => {
+					let _ = std.sys.Stdio.eprintln("bloody e2e: GPU swapchain occluded")
+					false
+				}
+				gpu_api.Error.DeviceError(_) => {
+					let _ = std.sys.Stdio.eprintln("bloody e2e: GPU device error")
+					false
+				}
+				std.sys.IoError { .. } => {
+					std.sys.Stdio.eprintln("bloody e2e: IO error")
+					false
+				}
+			}
+			if ok { 0u8 } else { 1u8 }
+		}
+	}
+}

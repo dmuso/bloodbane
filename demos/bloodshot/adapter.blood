@@ -1,0 +1,263 @@
+namespace bloodshot.bloodbane_adapter
+
+/// One recorded rectangle ready to replay into a Bloodshot `Stage`.
+@derive(Copy, std.Show)
+pub struct bloodshot.bloodbane_adapter.RectOp {
+	pub x: f32 = 0.0f32
+	pub y: f32 = 0.0f32
+	pub w: f32 = 0.0f32
+	pub h: f32 = 0.0f32
+	pub radius: f32 = 0.0f32
+	pub color: bloodbane.Color = bloodbane.Color {}
+}
+
+/// One recorded text line ready to replay into a Bloodshot `Stage`.
+@derive(std.Show)
+pub struct bloodshot.bloodbane_adapter.TextOp {
+	pub x: f32 = 0.0f32
+	pub y: f32 = 0.0f32
+	pub size: f32 = 0.0f32
+	pub text: str = ""
+	pub color: bloodbane.Color = bloodbane.Color {}
+}
+
+/// Recorded Bloodbane paint command. Bloodshot's `ui.View` and `Stage` are mutable borrows that
+/// cannot be stored in a `bloodbane.Painter` value, so commands are recorded and replayed.
+pub enum bloodshot.bloodbane_adapter.Op {
+	Rect(bloodshot.bloodbane_adapter.RectOp)
+	Text(bloodshot.bloodbane_adapter.TextOp)
+}
+
+/// Recording painter and text metrics for Bloodshot. Pure `text_w` approximations match the
+/// SF Pro layout used by `draw_text`; replay uses the real measured layout.
+pub struct bloodshot.bloodbane_adapter.Recorder {
+	pub ops: Vec<bloodshot.bloodbane_adapter.Op> = []
+}
+
+pub fn bloodshot.bloodbane_adapter.new_recorder() -> bloodshot.bloodbane_adapter.Recorder {
+	bloodshot.bloodbane_adapter.Recorder {}
+}
+
+priv fn face() -> u8 {
+	ui.FACE_MEDIUM
+}
+
+fn measure(text: str, size: f32) -> f32 {
+	if text.is_empty() || !(size > 0.0f32) || !size.is_finite() {
+		return 0.0f32
+	}
+	bloodshot.text_w(text, size, bloodshot.bloodbane_adapter.face())
+}
+
+priv fn utf8_len(cp: u32) -> u64 {
+	if cp <= 0x7Fu32 {
+		1u64
+	} else if cp <= 0x7FFu32 {
+		2u64
+	} else if cp <= 0xFFFFu32 {
+		3u64
+	} else {
+		4u64
+	}
+}
+
+priv fn prefix_byte(text: str, index: u64) -> u64 {
+	let count: u64 = 0u64
+	let bytes: u64 = 0u64
+	for ch in text.chars() {
+		if count >= index {
+			break ()
+		}
+		bytes += bloodshot.bloodbane_adapter.utf8_len(ch)
+		count += 1u64
+	}
+	if bytes > text.len {
+		text.len
+	} else {
+		bytes
+	}
+}
+
+priv fn caret_x_at(text: str, size: f32, index: u64) -> f32 {
+	if index == 0u64 || !(size > 0.0f32) {
+		return 0.0f32
+	}
+	let bytes = bloodshot.bloodbane_adapter.prefix_byte(text, index)
+	if bytes == 0u64 {
+		return 0.0f32
+	}
+	bloodshot.bloodbane_adapter.measure(text[0u64..bytes], size)
+}
+
+priv fn caret_index_for(text: str, size: f32, x: f32) -> u64 {
+	if !x.is_finite() || !(x > 0.0f32) || !(size > 0.0f32) {
+		return 0u64
+	}
+	let total = bloodshot.utf8_codepoint_count(text)
+	if total == 0u64 {
+		return 0u64
+	}
+	let total_w = bloodshot.bloodbane_adapter.measure(text, size)
+	if x >= total_w {
+		return total
+	}
+	let prev_idx: u64 = 0u64
+	let prev_x: f32 = 0.0f32
+	let count: u64 = 0u64
+	let bytes: u64 = 0u64
+	for ch in text.chars() {
+		bytes += bloodshot.bloodbane_adapter.utf8_len(ch)
+		count += 1u64
+		let w = bloodshot.bloodbane_adapter.measure(text[0u64..bytes], size)
+		let mid = (prev_x + w) * 0.5f32
+		if x < mid {
+			return prev_idx
+		}
+		prev_idx = count
+		prev_x = w
+	}
+	total
+}
+
+priv fn truncate_to(text: str, size: f32, max_width: f32) -> str {
+	if !(max_width > 0.0f32) || !max_width.is_finite() || !(size > 0.0f32) {
+		return "…"
+	}
+	if bloodshot.bloodbane_adapter.measure(text, size) <= max_width {
+		return text.clone()
+	}
+	let total = bloodshot.utf8_codepoint_count(text)
+	let remaining = total
+	while remaining > 0u64 {
+		let bytes = bloodshot.bloodbane_adapter.prefix_byte(text, remaining)
+		let candidate = text[0u64..bytes].clone()
+		candidate.push("…")
+		if bloodshot.bloodbane_adapter.measure(candidate, size) <= max_width {
+			return candidate
+		}
+		remaining -= 1u64
+	}
+	"…"
+}
+
+fn to_ui_color(c: bloodbane.Color) -> ui.Color {
+	let r = if c.r.is_finite() { std.f32.clamp(c.r, 0.0f32, 1.0f32) } else { 0.0f32 }
+	let g = if c.g.is_finite() { std.f32.clamp(c.g, 0.0f32, 1.0f32) } else { 0.0f32 }
+	let b = if c.b.is_finite() { std.f32.clamp(c.b, 0.0f32, 1.0f32) } else { 0.0f32 }
+	let a = if c.a.is_finite() { std.f32.clamp(c.a, 0.0f32, 1.0f32) } else { 0.0f32 }
+	ui.Color.srgb(
+		(r * 255.0f32 + 0.5f32).to_u8(),
+		(g * 255.0f32 + 0.5f32).to_u8(),
+		(b * 255.0f32 + 0.5f32).to_u8(),
+		a,
+	)
+}
+
+impl bloodbane.TextLayout for bloodshot.bloodbane_adapter.Recorder {
+	fn text_width(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32) -> f32 {
+		let _ = p
+		bloodshot.bloodbane_adapter.measure(text, size)
+	}
+	fn text_center_offset(p: bloodshot.bloodbane_adapter.Recorder, size: f32) -> f32 {
+		let _ = p
+		bloodshot.line_height(size) * 0.5f32
+	}
+	fn caret_x(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32, index: u64) -> f32 {
+		let _ = p
+		bloodshot.bloodbane_adapter.caret_x_at(text, size, index)
+	}
+	fn caret_index_at(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32, x: f32) -> u64 {
+		let _ = p
+		bloodshot.bloodbane_adapter.caret_index_for(text, size, x)
+	}
+}
+
+impl bloodbane.Painter for bloodshot.bloodbane_adapter.Recorder {
+	fn rect(mut p: bloodshot.bloodbane_adapter.Recorder, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
+		if !(w > 0.0f32) || !(h > 0.0f32) || !w.is_finite() || !h.is_finite() {
+			return ()
+		}
+		p.ops.push(bloodshot.bloodbane_adapter.Op.Rect(bloodshot.bloodbane_adapter.RectOp {
+			x: x,
+			y: y,
+			w: w,
+			h: h,
+			radius: radius,
+			color: color,
+		}))
+	}
+	fn text(mut p: bloodshot.bloodbane_adapter.Recorder, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
+		if text.is_empty() || !(size > 0.0f32) {
+			return ()
+		}
+		let width = bloodshot.bloodbane_adapter.measure(text, size)
+		let mut_x = x
+		if align == bloodbane.ALIGN_CENTER {
+			mut_x = x - width * 0.5f32
+		} else if align == bloodbane.ALIGN_RIGHT {
+			mut_x = x - width
+		}
+		p.ops.push(bloodshot.bloodbane_adapter.Op.Text(bloodshot.bloodbane_adapter.TextOp {
+			x: mut_x,
+			y: y,
+			size: size,
+			text: text.clone(),
+			color: color,
+		}))
+	}
+	fn text_width(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32) -> f32 {
+		bloodbane.TextLayout.text_width(p, text, size)
+	}
+	fn truncate(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32, max_width: f32) -> str {
+		let _ = p
+		bloodshot.bloodbane_adapter.truncate_to(text, size, max_width)
+	}
+	fn text_center_offset(p: bloodshot.bloodbane_adapter.Recorder, size: f32) -> f32 {
+		bloodbane.TextLayout.text_center_offset(p, size)
+	}
+	fn caret_x(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32, index: u64) -> f32 {
+		bloodbane.TextLayout.caret_x(p, text, size, index)
+	}
+	fn caret_index_at(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32, x: f32) -> u64 {
+		bloodbane.TextLayout.caret_index_at(p, text, size, x)
+	}
+}
+
+/// Replays recorded Bloodbane paint commands into the open Bloodshot root stack.
+pub fn bloodshot.bloodbane_adapter.paint_into(
+	rec: bloodshot.bloodbane_adapter.Recorder,
+	mut v: ui.View<bloodshot.PreviewMsg>,
+	mut stage: bloodshot.Stage,
+) {
+	for i in 0..rec.ops.len() {
+		let key = "bb${i}"
+		match rec.ops[i] {
+			.Rect(r) => {
+				let _ = bloodshot.draw_panel(
+					mut v,
+					key,
+					ui.Rect.new(r.x, r.y, r.w, r.h),
+					bloodshot.PanelSpec {
+						radius: r.radius,
+						fill: bloodshot.bloodbane_adapter.to_ui_color(r.color),
+					},
+				)
+			},
+			.Text(t) => {
+				bloodshot.draw_text(
+					mut v,
+					mut stage,
+					key,
+					t.text,
+					bloodshot.TextSpec {
+						x: t.x,
+						y: t.y,
+						size_pt: t.size,
+						face: bloodshot.bloodbane_adapter.face(),
+						ink: bloodshot.bloodbane_adapter.to_ui_color(t.color),
+					},
+				)
+			},
+		}
+	}
+}

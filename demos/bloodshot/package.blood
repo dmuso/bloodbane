@@ -1,0 +1,8 @@
+// Source marker: these files are staged into the pinned Bloodshot checkout by
+// scripts/setup-bloodshot.sh and are not part of the root bloodbane package.
+Package {
+	name: "bloodshot_demo_sources"
+	version: "0.1.0"
+	caps: []
+	deps: []
+}

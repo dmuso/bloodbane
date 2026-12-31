@@ -1,0 +1,237 @@
+namespace bloodbane_orcblood
+
+/// Logical pixels per OrcBlood word unit (100 units = the shorter viewport side).
+/// At the 640x360 demo viewport the shorter side is 360 px, so one unit is 3.6 px.
+pub struct bloodbane_orcblood.OrcMetrics {
+	pub unit: f32 = 3.6f32
+}
+
+pub fn bloodbane_orcblood.orc_metrics(unit: f32) -> bloodbane_orcblood.OrcMetrics {
+	bloodbane_orcblood.OrcMetrics {
+		unit: if unit.is_finite() && unit > 0.0f32 { unit } else { 3.6f32 },
+	}
+}
+
+priv fn words_width_units(size_units: f32, text: str) -> f32 {
+	let words = kit.Words.new()
+	if words.width(size_units, text) is .Some(width) {
+		return width
+	}
+	size_units * 0.62f32 * bloodbane.text_len(text).to_f32()
+}
+
+fn text_width_px(unit: f32, text: str, size: f32) -> f32 {
+	if !(unit > 0.0f32) || !unit.is_finite() || !size.is_finite() || !(size > 0.0f32) {
+		return 0.0f32
+	}
+	bloodbane_orcblood.words_width_units(size / unit, text) * unit
+}
+
+priv fn utf8_len(cp: u32) -> u64 {
+	if cp <= 0x7Fu32 {
+		1u64
+	} else if cp <= 0x7FFu32 {
+		2u64
+	} else if cp <= 0xFFFFu32 {
+		3u64
+	} else {
+		4u64
+	}
+}
+
+priv fn prefix_end(text: str, index: u64) -> u64 {
+	let count: u64 = 0u64
+	let bytes: u64 = 0u64
+	for ch in text.chars() {
+		if count >= index {
+			break ()
+		}
+		bytes += bloodbane_orcblood.utf8_len(ch)
+		count += 1u64
+	}
+	bytes
+}
+
+priv fn prefix_text(text: str, count: u64) -> str {
+	let out = ""
+	let seen: u64 = 0u64
+	for ch in text.chars() {
+		if seen >= count {
+			break ()
+		}
+		std.text.push_scalar(mut out, ch)
+		seen += 1u64
+	}
+	out
+}
+
+fn caret_x_px(unit: f32, text: str, size: f32, index: u64) -> f32 {
+	if !(size > 0.0f32) || index == 0u64 {
+		return 0.0f32
+	}
+	let end = bloodbane_orcblood.prefix_end(text, index)
+	if end == 0u64 {
+		return 0.0f32
+	}
+	bloodbane_orcblood.text_width_px(unit, text[0u64..end], size)
+}
+
+fn caret_index_px(unit: f32, text: str, size: f32, x: f32) -> u64 {
+	if !x.is_finite() || !(x > 0.0f32) || !(size > 0.0f32) {
+		return 0u64
+	}
+	let total = bloodbane.text_len(text)
+	if total == 0u64 {
+		return 0u64
+	}
+	let total_w = bloodbane_orcblood.text_width_px(unit, text, size)
+	if x >= total_w {
+		return total
+	}
+	let prev_idx: u64 = 0u64
+	let prev_x: f32 = 0.0f32
+	let count: u64 = 0u64
+	let bytes: u64 = 0u64
+	for ch in text.chars() {
+		bytes += bloodbane_orcblood.utf8_len(ch)
+		count += 1u64
+		let w = bloodbane_orcblood.text_width_px(unit, text[0u64..bytes], size)
+		let mid = (prev_x + w) * 0.5f32
+		if x < mid {
+			return prev_idx
+		}
+		prev_idx = count
+		prev_x = w
+	}
+	total
+}
+
+fn truncate_px(unit: f32, text: str, size: f32, max_width: f32) -> str {
+	if !(max_width > 0.0f32) || !max_width.is_finite() || !(size > 0.0f32) {
+		return "…"
+	}
+	if bloodbane_orcblood.text_width_px(unit, text, size) <= max_width {
+		return text.clone()
+	}
+	let total = bloodbane.text_len(text)
+	let remaining = total
+	while remaining > 0u64 {
+		let candidate = bloodbane_orcblood.prefix_text(text, remaining)
+		candidate.push("…")
+		if bloodbane_orcblood.text_width_px(unit, candidate, size) <= max_width {
+			return candidate
+		}
+		remaining -= 1u64
+	}
+	"…"
+}
+
+impl bloodbane.TextLayout for bloodbane_orcblood.OrcMetrics {
+	fn text_width(p: bloodbane_orcblood.OrcMetrics, text: str, size: f32) -> f32 {
+		bloodbane_orcblood.text_width_px(p.unit, text, size)
+	}
+	fn text_center_offset(p: bloodbane_orcblood.OrcMetrics, size: f32) -> f32 {
+		let _ = p
+		size * 0.5f32
+	}
+	fn caret_x(p: bloodbane_orcblood.OrcMetrics, text: str, size: f32, index: u64) -> f32 {
+		bloodbane_orcblood.caret_x_px(p.unit, text, size, index)
+	}
+	fn caret_index_at(p: bloodbane_orcblood.OrcMetrics, text: str, size: f32, x: f32) -> u64 {
+		bloodbane_orcblood.caret_index_px(p.unit, text, size, x)
+	}
+}
+
+/// `bloodbane.Painter` that records drawing commands into OrcBlood's `kit.Words` screen layer.
+pub struct bloodbane_orcblood.OrcWordsPainter {
+	pub words: kit.Words
+	pub unit: f32
+}
+
+pub fn bloodbane_orcblood.words_painter(words: kit.Words, unit: f32) -> bloodbane_orcblood.OrcWordsPainter {
+	bloodbane_orcblood.OrcWordsPainter {
+		words: words.clone(),
+		unit: if unit.is_finite() && unit > 0.0f32 { unit } else { 3.6f32 },
+	}
+}
+
+fn to_kit_color(c: bloodbane.Color) -> kit.Color {
+	let r = if c.r.is_finite() { std.f32.clamp(c.r, 0.0f32, 1.0f32) } else { 0.0f32 }
+	let g = if c.g.is_finite() { std.f32.clamp(c.g, 0.0f32, 1.0f32) } else { 0.0f32 }
+	let b = if c.b.is_finite() { std.f32.clamp(c.b, 0.0f32, 1.0f32) } else { 0.0f32 }
+	let a = if c.a.is_finite() { std.f32.clamp(c.a, 0.0f32, 1.0f32) } else { 0.0f32 }
+	kit.Color {
+		r: (r * 255.0f32 + 0.5f32).to_u8(),
+		g: (g * 255.0f32 + 0.5f32).to_u8(),
+		b: (b * 255.0f32 + 0.5f32).to_u8(),
+		a: (a * 255.0f32 + 0.5f32).to_u8(),
+	}
+}
+
+impl bloodbane.TextLayout for bloodbane_orcblood.OrcWordsPainter {
+	fn text_width(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32) -> f32 {
+		bloodbane_orcblood.text_width_px(p.unit, text, size)
+	}
+	fn text_center_offset(p: bloodbane_orcblood.OrcWordsPainter, size: f32) -> f32 {
+		let _ = p
+		size * 0.5f32
+	}
+	fn caret_x(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32, index: u64) -> f32 {
+		bloodbane_orcblood.caret_x_px(p.unit, text, size, index)
+	}
+	fn caret_index_at(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32, x: f32) -> u64 {
+		bloodbane_orcblood.caret_index_px(p.unit, text, size, x)
+	}
+}
+
+impl bloodbane.Painter for bloodbane_orcblood.OrcWordsPainter {
+	fn rect(mut p: bloodbane_orcblood.OrcWordsPainter, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
+		let u = p.unit
+		if !(u > 0.0f32) || !u.is_finite() || !(w > 0.0f32) || !(h > 0.0f32) {
+			return ()
+		}
+		p.words.box(
+			.TopLeft,
+			x / u, y / u, w / u, h / u, radius / u,
+			bloodbane_orcblood.to_kit_color(color),
+		)
+	}
+	fn text(mut p: bloodbane_orcblood.OrcWordsPainter, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
+		let u = p.unit
+		if !(u > 0.0f32) || !u.is_finite() || !(size > 0.0f32) {
+			return ()
+		}
+		if text.is_empty() {
+			return ()
+		}
+		let mut_x = x
+		let width = bloodbane_orcblood.text_width_px(u, text, size)
+		if align == bloodbane.ALIGN_CENTER {
+			mut_x = x - width * 0.5f32
+		} else if align == bloodbane.ALIGN_RIGHT {
+			mut_x = x - width
+		}
+		p.words.text(
+			.TopLeft,
+			mut_x / u, y / u, size / u,
+			bloodbane_orcblood.to_kit_color(color),
+			text,
+		)
+	}
+	fn text_width(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32) -> f32 {
+		bloodbane_orcblood.text_width_px(p.unit, text, size)
+	}
+	fn truncate(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32, max_width: f32) -> str {
+		bloodbane_orcblood.truncate_px(p.unit, text, size, max_width)
+	}
+	fn text_center_offset(p: bloodbane_orcblood.OrcWordsPainter, size: f32) -> f32 {
+		let _ = p
+		size * 0.5f32
+	}
+	fn caret_x(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32, index: u64) -> f32 {
+		bloodbane_orcblood.caret_x_px(p.unit, text, size, index)
+	}
+	fn caret_index_at(p: bloodbane_orcblood.OrcWordsPainter, text: str, size: f32, x: f32) -> u64 {
+		bloodbane_orcblood.caret_index_px(p.unit, text, size, x)
+	}
+}

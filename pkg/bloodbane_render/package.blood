@@ -1,0 +1,9 @@
+Package {
+	name: "bloodbane_render"
+	version: "0.1.0"
+	caps: []
+	deps: [
+		Dep { name: "render" }
+		Dep { name: "bloodbane" }
+	]
+}

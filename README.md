@@ -1,107 +1,274 @@
-# BloodBane
+# Bloodbane
 
-An immediate mode UI for games written in Blood.
+An immediate-mode UI toolkit for games written in [Blood](https://blood-lang.org/).
 
-`bloodbane` is renderer-agnostic: widgets take logical rects and emit through a
-small `bloodbane.Painter` trait, and interaction/animation state lives in a
-`bloodbane.State` keyed by stable widget ids. It has no dependencies beyond
-`std`.
+Bloodbane is a small, renderer-agnostic library that gives Blood game engines a
+consistent set of controls: panels, labels, buttons, toggles, single-line text
+fields, progress bars and dt-driven transitions. It has no dependencies beyond
+Blood's `std`, no wall clock, and no hidden globals, so the same input sequence
+always produces the same state and the same pixels.
 
-## Model
+## Project goals
 
-- Update and paint are separate calls (both immediate mode per frame):
-  `button_update` / `field_update` consume pointer input and advance the
-  hover/press animations; `button_paint` / `field_paint` draw from that state.
-- A button clicks on release inside after a press inside; `ControlState.activate`
-  activates directly (keyboard activation gated by the caller). Fields own focus
-  in `State`: call `begin_frame(state, input)` once per frame before widgets; any
-  pointer press clears field focus and a press inside a field re-focuses it, so
-  clicking anywhere outside loses focus/highlight. Pressing inside a field places
-  the caret at the nearest codepoint boundary for the pointer (`TextLayout`);
-  dragging extends a selection from the press anchor, clamped to the field ends
-  even when the pointer leaves the rect. Focused fields paint the selection
-  highlight and a blinking caret at its caret index (solid while dragging;
-  `CURSOR_BLINK_HALF_SECONDS`, stepped from `input.dt` in `begin_frame`).
-  `focus_field`, `focus_field_at`, `clear_field_focus`, `State.is_field_focused`,
-  `State.field_caret`, `State.field_selection` and `State.field_dragging`
-  move/query focus and selection. Edit text through `field_insert_text` (replaces
-  the selection, or inserts at the caret, clamping `max_len` in codepoints) and
-  `field_backspace` (deletes the selection, or the codepoint before the caret);
-  both collapse the selection, move the caret and reset the blink. The caller
-  still owns key-to-character mapping.
-- Hover fills mix 7% toward the text colour, pressed fills 14%, disabled controls
-  draw at 45% alpha, and focused controls draw a `FOCUS_RING` outline.
-- Styling is centralised in `bloodbane.Theme`: `Theme.dark()` holds palette
-  tokens and `Theme.button(kind)` / `Theme.field()` build the component styles.
-  `ButtonKind.Primary` buttons, `active` secondary toggles and focused fields
-  share the theme's `accent` fill, so emphasis and contrast stay consistent
-  across screens. Do not hard-code `ButtonStyle`/
-  `FieldStyle` colours per screen.
-- Control-internal geometry is Bloodbane's responsibility: button and field labels
-  centre vertically on their rect from the painter's line metric
-  (`Painter.text_center_offset`), `FieldStyle.pad_x` insets field text from both
-  edges and shrinks its truncation width, and focus-ring thickness, disabled
-  opacity and hover/press tints are widget defaults. The painter supplies font and
-  render metrics; the caller supplies the outer rect, palette colours and font
-  size.
-- Everything is driven by the caller-supplied `FrameInput.dt`; no wall clock, no
-  hidden globals, deterministic tests.
-- `bloodbane.State` rows are created per key once and reused; update allocates
-  nothing after warmup. Paint allocates only when a painter truncates text.
+- **One UI API across Blood engines.** Bloodbane core owns widget state,
+  layout-independent hit testing, focus/caret/selection behaviour, styling
+  tokens and animation; each engine supplies a thin `Painter`/`TextLayout`
+  adapter. Durable demos and end-to-end captures exist for the targeted engines
+  (Bloody, OrcBlood and Bloodshot).
+- **Immediate-mode, two-phase per frame.** `*_update` consumes pointer input
+  and advances hover/press/caret animations from `FrameInput.dt`; `*_paint`
+  draws from the recorded state. Update does not need a GPU or draw pass.
+- **Deterministic and allocation-conscious.** No wall clock, no per-frame state
+  rebuild, stable string keys, caller-owned `State`. Everything can be tested
+  through a recording painter.
+- **One source of styling.** `Theme` holds palette tokens and
+  `Theme.button(kind)` / `Theme.field()` / `Theme.progress_style()` factories.
+  Primary buttons, active toggles and focused fields share the accent fill.
+- **Executable documentation.** `pkg/bloodbane_demo` exercises every component
+  on a scripted 72-frame timeline. Each engine renders the same timeline in
+  `make test-e2e`; the captured GIFs below are generated from those runs and the
+  README demo section is refreshed automatically by the pipeline.
 
-## API
+## Quick start
+
+Bloodbane is a root Blood package named `bloodbane` (`caps: []`, `deps: []`).
+Consume it from another workspace as a member, `.Path`, or pinned `.Git`
+dependency. A minimal screen:
 
 ```blood
-// One State per screen, reused across frames.
 let state = bloodbane.State.new()
+let theme = bloodbane.Theme.dark()
+let button_style = bloodbane.Theme.button(theme, bloodbane.ButtonKind.Primary)
+let field_style = bloodbane.Theme.field(theme)
 
-// Update (per frame): advance caret blink and clear field focus on pointer presses.
-bloodbane.begin_frame(mut state, ui_input)
-let clicked = bloodbane.button_update(
-    mut state, ui_input, "save", rect,
-    bloodbane.ControlState { enabled: true, activate: enter },
-)
-let field_style = bloodbane.Theme.field(bloodbane.Theme.dark())
-let pressed = bloodbane.field_update(
-    mut state, metrics, ui_input, "name", field_rect, value, field_style, true,
-)
-// On a typed character or Backspace:
-value = bloodbane.field_insert_text(mut state, "name", value, ch, 48u64)
-value = bloodbane.field_backspace(mut state, "name", value)
+// Once per frame, before any widget update.
+bloodbane.begin_frame(mut state, ui_input)  // advances caret blink; blurs fields on pointer press
 
-// Paint (same frame, into any painter):
-bloodbane.panel(mut painter, panel_rect, 8.0f32, bg_color)
-bloodbane.label(mut painter, x, y, 13.0f32, "Title", text_color)
+// Update: pointer hit-testing and animation, no drawing required.
+let save_clicked = bloodbane.button_update(
+    mut state, ui_input, "save", save_rect,
+    bloodbane.ControlState { enabled: true, activate: enter_pressed },
+)
+let field_pressed = bloodbane.field_update(
+    mut state, text_metrics, ui_input, "name", name_rect, name, field_style, true,
+)
+if field_pressed {
+    // Client owns key-to-character mapping; edits go through Bloodbane so caret/selection stay consistent.
+    name = bloodbane.field_insert_text(mut state, "name", name, typed_char, 48u64)
+}
+if backspace_pressed {
+    name = bloodbane.field_backspace(mut state, "name", name)
+}
+
+// Paint: same frame, into any engine adapter implementing bloodbane.Painter.
+bloodbane.panel(mut painter, screen_rect, 0.0f32, theme.background)
+bloodbane.label(mut painter, 32.0f32, 24.0f32, 22.0f32, "Example", theme.text)
 bloodbane.button_paint(
-    mut painter, state, "save", rect, "Save",
-    bloodbane.ButtonStyle { bg: bg, text: text },
+    mut painter, state, "save", save_rect, "Save",
+    button_style,
     bloodbane.ControlState { focused: false, active: false },
 )
-bloodbane.field_paint(
-    mut painter, state, "name", field_rect, value, "(empty)",
-    bloodbane.Theme.field(bloodbane.Theme.dark()),
-)
+bloodbane.field_paint(mut painter, state, "name", name_rect, name, "(empty)", field_style)
 ```
 
-`TextLayout` implementations provide `text_width`, `text_center_offset`,
-`caret_x` and `caret_index_at`; `field_update` takes any `TextLayout` so pointer
-hit-testing needs no drawing surface. `Painter` provides `rect`, `text`,
-`truncate` plus the same layout methods for painting (buttons and fields centre
-labels on their rect);
-`bloodbane.Color` and `bloodbane.Rect` are plain values. `bloodbane.*` also ships
-`label_aligned`, `label_fitted`, `progress_bar(painter, rect, value, style)`
-(clamped 0..1 fill, `Theme.progress_style()` tokens), toggles (`button_paint`
-with `ControlState.active` paints `on_bg`) and `Anim` (smoothstep transition)
-for building blocks.
+See `pkg/bloodbane_demo/demo.blood` for a complete screen using every component.
+
+## Components and API
+
+- **State and input.** `bloodbane.State.new()` creates per-screen state;
+  `bloodbane.begin_frame(mut state, input)` runs once per frame. `FrameInput`
+  carries pointer position/down/pressed/released and `dt`. Rows are created once
+  per string key and reused; keep keys stable across frames. `button_update`
+  clicks on release inside after a press inside; `ControlState.activate`
+  activates directly (keyboard activation gated by the caller). Disabled
+  controls never activate.
+- **Buttons and toggles.** `button_update` / `button_paint`; hover fills mix 7%
+  toward the text colour, pressed fills 14%, disabled controls draw at 45%
+  alpha and `ControlState.focused` draws a `FOCUS_RING` outline. A toggle is a
+  `button_paint` with `ControlState.active: true` (uses `on_bg`/theme accent).
+- **Text fields.** `field_update(mut state, metrics, input, key, rect, text,
+  style, enabled)` focuses a pressed field, places the caret at the nearest
+  codepoint boundary, and drag-selects from the press anchor (clamped to the
+  field ends even outside the rect). `field_paint` derives focus, selection
+  highlight and blinking caret from `State`; focused fields use the accent fill.
+  Query with `State.is_field_focused`, `State.field_caret`,
+  `State.field_selection`, `State.field_dragging`; move focus with
+  `focus_field`, `focus_field_at`, `clear_field_focus`. Edit text with
+  `field_insert_text` (replaces selection or inserts at caret, clamps `max_len`
+  in codepoints) and `field_backspace` (deletes selection or preceding
+  codepoint). Both reset the caret blink and collapse selection. Indices are
+  Unicode codepoint indices (`bloodbane.text_len`). Caret blink half-period is
+  `CURSOR_BLINK_HALF_SECONDS` (0.53 s), stepped from `input.dt`; caret width is
+  `CURSOR_WIDTH` (2.0).
+- **Labels and panels.** `panel(painter, rect, radius, color)`, `label(x, y,
+  size, text, color)` (top-left), `label_aligned(x, y, size, align, text,
+  color)` with `ALIGN_LEFT` / `ALIGN_CENTER` / `ALIGN_RIGHT`, and
+  `label_fitted(x, y, size, text, color, max_width)` (truncates with `…`).
+- **Progress and animation.** `progress_bar(painter, rect, value, style)`
+  clamps the fill to `0..=1` (non-finite is 0) using
+  `Theme.progress_style(theme)`. `Anim` is a smoothstep transition with
+  `Anim.at(value)`, `retarget(target, duration)` and `step(dt)`.
+- **Styling.** `bloodbane.Theme.dark()` provides `background`, `panel`,
+  `overlay_panel`, `control`, `field`, `text`, `muted`, `accent`, `focus_ring`,
+  `selection`, `progress_track`, `progress_fill`, `radius`, `font_size`,
+  `field_pad_x`. `Theme.button_with(theme, kind, font_size, radius)` and
+  `Theme.field_with(theme, font_size, radius)` build component styles; do not
+  hard-code style colours per screen. Control geometry (vertical label
+  centring, field padding, focus ring, opacity, tints) belongs to Bloodbane and
+  uses `Painter.text_center_offset` for the font line box.
+- **Painter and text metrics.** `bloodbane.Painter` provides `rect`, `text`
+  (top-left `x, y`, `size`, `align`), `text_width`, `truncate`,
+  `text_center_offset`, `caret_x`, `caret_index_at`. `bloodbane.TextLayout`
+  provides the same text/caret methods without drawing, so `field_update` needs
+  only measurements. `bloodbane.Color` is straight-alpha with `rgb`, `rgba`,
+  `clear`, `with_alpha`, `scale_alpha`, `mix`. `bloodbane.Rect` has `new` and
+  `contains`.
+
+## Working in this repository
+
+```
+.
+├── package.blood             # bloodbane library manifest (root package, deps: [])
+├── src/                      # library sources (color, core, painter, style, widgets)
+├── tests/                    # library unit tests
+├── pkg/
+│   ├── bloodbane_demo/       # shared scripted demo UI + unit tests (pure Blood)
+│   ├── bloodbane_render/     # Bloody adapter (Draw2D + FontAtlas)
+│   └── bloodbane_bloody_demo/# Bloody headless frame-capture runner
+├── demos/
+│   ├── orcblood/             # OrcBlood game + kit.Words adapter (staged into vendor/orcblood)
+│   └── bloodshot/            # Bloodshot film + Stage adapter (staged into vendor/bloodshot)
+├── scripts/                  # vendor setup, e2e validation, GIF encoding, README update
+├── docs/media/               # generated animated GIFs committed for README display
+├── flake.nix / flake.lock    # pinned Blood 0.0.29, Bloody, OrcBlood, Bloodshot, wgpu-native
+├── workspace.blood           # member list + toolchain pin
+└── Makefile                  # test / check / lint / test-e2e entry points
+```
+
+### Nix toolchain and engine versions
+
+Nix is the only supported way to run the Blood compiler and tests. Pin changes
+go in `flake.nix` (then `nix flake lock`); package lock changes go in
+`package.lock` (`make fetch` after changing Blood dependencies).
+
+| Shell | Command | Blood / environment | Used for |
+| --- | --- | --- | --- |
+| `bloody` (default/`client`) | `nix develop .#bloody` | Blood 0.0.29, wgpu-native, libpng, pinned Bloody | library, Bloody adapter/demo, unit tests, lint |
+| `orc` | `nix develop .#orc` | Node 22 (Nix) + pinned OrcBlood CLI/engine; `orc doctor --install` fetches OrcBlood's pinned Blood 0.0.26 toolchain and headless Chrome | OrcBlood demo staging and capture |
+| `bloodshot` | `nix develop .#bloodshot` | Blood 0.0.29 + pinned Bloodshot source | Bloodshot demo build and capture |
+
+Bloodbane core, the shared demo, Bloody and Bloodshot build with Blood
+**0.0.29** first. OrcBlood is pinned by its own `orc` CLI to Blood **0.0.26**;
+the same Bloodbane library and demo sources compile there unchanged. Engine
+repos are flake inputs and are staged into gitignored `vendor/` by setup
+scripts — never edit `vendor/` by hand. Bloodshot setup stages its pinned
+package snapshot and build uses the Nix shell's Blood 0.0.29 compiler; the
+OrcBlood setup script ensures `orc doctor --install` has provisioned its
+engine-pinned toolchain under `~/.local/share/orc-blood` (override with
+`ORC_HOME`).
+
+### Verification commands
+
+```sh
+make test       # Bloodbane + pkg/bloodbane_demo unit tests (blood test)
+make check      # blood check + blood lint on library, demo, adapters
+make lint       # blood lint over src/, tests/ and demo packages
+make test-e2e   # capture Bloody + OrcBlood + Bloodshot demos, validate frames, encode GIFs, update README
+```
+
+Individual engine captures: `make bloody-e2e`, `make orcblood-e2e`,
+`make bloodshot-e2e`. Generated frames, videos, logs and staged engines stay
+under gitignored `target/` and `vendor/`. The `docs/media/*-demo.gif` files and
+the demo block in this README are pipeline outputs; `make test-e2e` refreshes
+the README automatically between the `BEGIN:DEMOS` / `END:DEMOS` markers.
+
+## Engine demos
+
+<!-- BEGIN:DEMOS -->
+### Bloody
+
+![Bloody demo: Bloodbane controls in the Bloody engine](docs/media/bloody-demo.gif)
+
+Bloodbane controls rendered through Bloody's 2D `Draw2D` renderer.
+
+### OrcBlood
+
+![OrcBlood demo: Bloodbane controls in the OrcBlood engine](docs/media/orcblood-demo.gif)
+
+Bloodbane controls rendered through OrcBlood's headless runner.
+
+### Bloodshot
+
+![Bloodshot demo: Bloodbane controls in the Bloodshot engine](docs/media/bloodshot-demo.gif)
+
+Bloodbane controls rendered through Bloodshot's 2D stage.
+<!-- END:DEMOS -->
+
+All three engines render the same `pkg/bloodbane_demo` timeline: panel, labels
+with left/center/right alignment and fitted truncation, primary/secondary
+buttons, disabled button, active toggle, focus ring, fields with placeholder,
+typing, caret blink, blur and drag selection, progress bar, pulse animation and
+theme tokens. The runners also assert the scripted end state (`save=1`,
+`cancel=1`, `disabled=0`, `sound=on`, `name=Bloodbane`, `filter=panel`,
+selection/blur/placeholder/caret seen, progress 100%, `checks=passed`).
+
+## Using Bloodbane in an engine or game
+
+1. Add the package as a workspace member or dependency:
+   `Dep { name: "bloodbane" }` (workspace member), `Dep { name: "bloodbane",
+   source: .Path { path: "../bloodbane" } }`, or a pinned `.Git` dependency.
+2. Implement `bloodbane.TextLayout` for the font stack (`text_width`,
+   `text_center_offset`, `caret_x`, `caret_index_at`).
+3. Implement `bloodbane.Painter` for the draw stack (`rect`, `text`,
+   `text_width`, `truncate`, `text_center_offset`, `caret_x`,
+   `caret_index_at`). Keep renderer types out of Bloodbane; put them in the
+   adapter package.
+4. Keep authoritative game state out of UI code. Build per-frame
+   `bloodbane.FrameInput` from your engine's pointer/elapsed time, call
+   `begin_frame`, then `*_update`, then `*_paint` with matching stable keys.
+   Map keys to text in the game and edit through `field_insert_text` /
+   `field_backspace`.
+5. Build styles from `bloodbane.Theme`; pass outer rects, font sizes of your
+   layout and palette overrides through a single shared theme value.
+
+Reference adapters:
+
+- Bloody: `pkg/bloodbane_render/painter.blood` (over `render.Draw2D` and
+  `render.FontAtlas`; `pkg/bloodbane_bloody_demo/main.blood` shows headless
+  frame capture).
+- OrcBlood: `demos/orcblood/adapter/painter.blood` (records into `kit.Words`;
+  `demos/orcblood/game/game.blood` steps the demo timeline every 5 ticks).
+- Bloodshot: `demos/bloodshot/adapter.blood` (records paint ops and replays
+  them through `bloodshot.draw_panel` / `bloodshot.draw_text`;
+  `demos/bloodshot/bloodbane_demo.blood` is the film).
+
+### Agent workflow
+
+- Read this README and `pkg/bloodbane_demo/demo.blood` before adding a widget.
+- Library code stays in `src/` with tests in `tests/` (helpers in `*_tests.blood`
+  are preferred); demo timeline and UI composition live in `pkg/bloodbane_demo`.
+  New widgets must appear in the demo and be exercised by `make test` and
+  `make test-e2e`.
+- No wall clock, no hidden globals, no per-frame state rebuild; step animations
+  from `FrameInput.dt`. Keep keys stable and match `*_update`/`*_paint` keys.
+- Follow Blood 0.0.29 formatting: tabs, `//` comments, one statement per line,
+  no semicolons, `namespace bloodbane` in every library file, full-path public
+  APIs. Run `make check` and `make test`; run `make test-e2e` after adapter,
+  demo or engine changes so the GIFs and README stay current.
+- Do not hand-edit `vendor/`, `target/`, or `docs/media/*.gif`; change source
+  and re-run the pipeline.
 
 ## Tests
 
 ```sh
-blood check --all-errors
-blood test
-blood lint .
+make test
 ```
 
-The tests drive update and paint through a recording painter: click/press
-semantics, disabled controls, keyboard activation, hover/press colour
-settling, focus rings, fields, state reuse, and truncation.
+Unit tests cover button click semantics, keyboard activation, disabled
+controls, hover/press colour settling, focus rings, fields, caret/selection
+editing, truncation, theme factories, contrast, progress bars, colour helpers
+(`tests/bloodbane_tests.blood`), and the complete scripted demo timeline,
+disabled-control/blur/selection behaviour and paint output
+(`pkg/bloodbane_demo/demo_tests.blood`). End-to-end tests drive real engine
+renderers headlessly and validate both runtime assertions and captured frames
+(`make test-e2e`).

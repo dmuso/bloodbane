@@ -1,0 +1,622 @@
+namespace bloodbane_demo
+
+/// Logical demo viewport size shared by every engine runner and GIF capture.
+pub const bloodbane_demo.DEMO_WIDTH: f32 = 640.0f32
+pub const bloodbane_demo.DEMO_HEIGHT: f32 = 360.0f32
+/// Frame count and frame rate of the scripted demo timeline.
+pub const bloodbane_demo.DEMO_FRAMES: u64 = 72u64
+pub const bloodbane_demo.DEMO_FPS: u32 = 12u32
+pub const bloodbane_demo.DEMO_DT: f32 = 1.0f32 / 12.0f32
+
+const KEY_SAVE: str = "demo.save"
+const KEY_CANCEL: str = "demo.cancel"
+const KEY_DISABLED: str = "demo.disabled"
+const KEY_SOUND: str = "demo.sound"
+const KEY_NAME: str = "demo.name"
+const KEY_FILTER: str = "demo.filter"
+
+const SAVE_HOVER_FRAME: u64 = 4u64
+const SAVE_PRESS_FRAME: u64 = 8u64
+const SAVE_RELEASE_FRAME: u64 = 9u64
+const SOUND_HOVER_FRAME: u64 = 14u64
+const SOUND_PRESS_FRAME: u64 = 17u64
+const SOUND_RELEASE_FRAME: u64 = 18u64
+const NAME_PRESS_FRAME: u64 = 22u64
+const NAME_RELEASE_FRAME: u64 = 23u64
+const NAME_TYPE_START: u64 = 25u64
+const NAME_TYPE_END: u64 = 36u64
+const SELECT_PRESS_FRAME: u64 = 37u64
+const SELECT_DRAG_FRAME: u64 = 38u64
+const SELECT_RELEASE_FRAME: u64 = 39u64
+const CLEAR_FRAME: u64 = 40u64
+const NAME2_TYPE_START: u64 = 41u64
+const NAME2_TYPE_END: u64 = 49u64
+const BLUR_PRESS_FRAME: u64 = 50u64
+const BLUR_RELEASE_FRAME: u64 = 51u64
+const FILTER_PRESS_FRAME: u64 = 53u64
+const FILTER_RELEASE_FRAME: u64 = 54u64
+const FILTER_TYPE_START: u64 = 56u64
+const FILTER_TYPE_END: u64 = 60u64
+const DISABLED_HOVER_FRAME: u64 = 61u64
+const DISABLED_PRESS_FRAME: u64 = 64u64
+const DISABLED_RELEASE_FRAME: u64 = 65u64
+const CANCEL_PRESS_FRAME: u64 = 66u64
+const CANCEL_RELEASE_FRAME: u64 = 67u64
+
+/// Presentation-only demo state; every field is owned by the caller and advanced by FrameInput.dt.
+pub struct bloodbane_demo.Demo {
+	pub ui: bloodbane.State
+	pub name: str
+	pub filter: str
+	pub sound_on: bool
+	pub save_clicks: u64
+	pub cancel_clicks: u64
+	pub disabled_clicks: u64
+	pub status: str
+	pub progress_target: f32
+	pub progress: bloodbane.Anim
+	pub pulse: bloodbane.Anim
+	pub keyboard_focused: bool
+	pub frame: u64
+	pub selection_seen: bool
+	pub blur_seen: bool
+	pub placeholder_seen: bool
+	pub caret_seen: bool
+}
+
+pub fn bloodbane_demo.demo_new() -> bloodbane_demo.Demo {
+	bloodbane_demo.Demo {
+		ui: bloodbane.State.new(),
+		name: "",
+		filter: "",
+		sound_on: false,
+		save_clicks: 0u64,
+		cancel_clicks: 0u64,
+		disabled_clicks: 0u64,
+		status: "Ready. Click Save, Sound, a field, or Cancel.",
+		progress_target: 0.15f32,
+		progress: bloodbane.Anim.at(0.0f32),
+		pulse: bloodbane.Anim.at(0.0f32),
+		keyboard_focused: true,
+		frame: 0u64,
+		selection_seen: false,
+		blur_seen: false,
+		placeholder_seen: false,
+		caret_seen: false,
+	}
+}
+
+fn demo_rect(x: f32, y: f32, w: f32, h: f32) -> bloodbane.Rect {
+	bloodbane.Rect.new(x, y, w, h)
+}
+
+pub fn bloodbane_demo.save_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(32.0f32, 108.0f32, 268.0f32, 36.0f32)
+}
+
+pub fn bloodbane_demo.sound_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(32.0f32, 152.0f32, 268.0f32, 34.0f32)
+}
+
+pub fn bloodbane_demo.cancel_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(32.0f32, 194.0f32, 128.0f32, 32.0f32)
+}
+
+pub fn bloodbane_demo.disabled_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(172.0f32, 194.0f32, 128.0f32, 32.0f32)
+}
+
+pub fn bloodbane_demo.name_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(344.0f32, 104.0f32, 264.0f32, 34.0f32)
+}
+
+pub fn bloodbane_demo.filter_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(344.0f32, 172.0f32, 264.0f32, 34.0f32)
+}
+
+pub fn bloodbane_demo.progress_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(32.0f32, 276.0f32, 268.0f32, 14.0f32)
+}
+
+pub fn bloodbane_demo.pulse_rect() -> bloodbane.Rect {
+	bloodbane_demo.demo_rect(32.0f32, 310.0f32, 268.0f32, 8.0f32)
+}
+
+fn demo_lerp(a: f32, b: f32, t: f32) -> f32 {
+	let clamped = std.f32.clamp(t, 0.0f32, 1.0f32)
+	a + (b - a) * clamped
+}
+
+@derive(Copy)
+priv struct bloodbane_demo.Pointer {
+	pub x: f32
+	pub y: f32
+	pub down: bool
+	pub pressed: bool
+	pub released: bool
+}
+
+fn demo_pointer_at(x: f32, y: f32, down: bool) -> bloodbane_demo.Pointer {
+	bloodbane_demo.Pointer { x: x, y: y, down: down, pressed: false, released: false }
+}
+
+fn demo_move(from: bloodbane_demo.Pointer, to_x: f32, to_y: f32, frame: u64, start: u64, end: u64) -> bloodbane_demo.Pointer {
+	if frame < start {
+		return from
+	}
+	if frame >= end {
+		return bloodbane_demo.demo_pointer_at(to_x, to_y, false)
+	}
+	let t = (frame - start).to_f32() / (end - start).to_f32()
+	bloodbane_demo.demo_pointer_at(bloodbane_demo.demo_lerp(from.x, to_x, t), bloodbane_demo.demo_lerp(from.y, to_y, t), false)
+}
+
+fn demo_script_pointer(frame: u64) -> bloodbane_demo.Pointer {
+	// Move to Save and click it.
+	let p = bloodbane_demo.demo_pointer_at(20.0f32, 20.0f32, false)
+	let p = bloodbane_demo.demo_move(p, 166.0f32, 126.0f32, frame, SAVE_HOVER_FRAME - 4u64, SAVE_HOVER_FRAME + 2u64)
+	if frame == SAVE_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == SAVE_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Move to Sound toggle and click it.
+	let p = bloodbane_demo.demo_move(p, 166.0f32, 169.0f32, frame, SOUND_HOVER_FRAME, SOUND_HOVER_FRAME + 2u64)
+	if frame == SOUND_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == SOUND_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Click the name field and type.
+	let p = bloodbane_demo.demo_move(p, 360.0f32, 121.0f32, frame, 19u64, 21u64)
+	if frame == NAME_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == NAME_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Drag-select the name from the right inner edge to beyond the left inner edge.
+	if frame >= NAME_TYPE_END && frame < SELECT_PRESS_FRAME {
+		return bloodbane_demo.demo_pointer_at(594.0f32, 121.0f32, false)
+	}
+	if frame == SELECT_PRESS_FRAME {
+		let press = bloodbane_demo.demo_pointer_at(594.0f32, 121.0f32, true)
+		press.pressed = true
+		return press
+	}
+	if frame == SELECT_DRAG_FRAME {
+		return bloodbane_demo.demo_pointer_at(330.0f32, 121.0f32, true)
+	}
+	if frame == SELECT_RELEASE_FRAME {
+		let release = bloodbane_demo.demo_pointer_at(330.0f32, 121.0f32, false)
+		release.released = true
+		return release
+	}
+	// Retained selection during delete and retype at the end of the field.
+	if frame >= CLEAR_FRAME && frame < BLUR_PRESS_FRAME {
+		return bloodbane_demo.demo_pointer_at(330.0f32, 121.0f32, false)
+	}
+	// Click outside to blur the name field.
+	let p = bloodbane_demo.demo_move(p, 620.0f32, 350.0f32, frame, BLUR_PRESS_FRAME - 1u64, BLUR_PRESS_FRAME)
+	if frame == BLUR_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == BLUR_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Click the filter field and type.
+	let p = bloodbane_demo.demo_move(p, 360.0f32, 189.0f32, frame, 51u64, FILTER_PRESS_FRAME)
+	if frame == FILTER_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == FILTER_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Click the disabled button; it must not activate.
+	let p = bloodbane_demo.demo_move(p, 236.0f32, 210.0f32, frame, DISABLED_HOVER_FRAME, DISABLED_HOVER_FRAME + 1u64)
+	if frame == DISABLED_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == DISABLED_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Move to Cancel and click it.
+	let p = bloodbane_demo.demo_move(p, 96.0f32, 210.0f32, frame, CANCEL_PRESS_FRAME - 1u64, CANCEL_PRESS_FRAME)
+	if frame == CANCEL_PRESS_FRAME {
+		let press = p
+		press.down = true
+		press.pressed = true
+		return press
+	}
+	if frame == CANCEL_RELEASE_FRAME {
+		let release = p
+		release.released = true
+		return release
+	}
+	// Rest on Save at the end for a hover state.
+	bloodbane_demo.demo_move(p, 166.0f32, 126.0f32, frame, CANCEL_RELEASE_FRAME + 1u64, CANCEL_RELEASE_FRAME + 4u64)
+}
+
+fn demo_pointer_input(pointer: bloodbane_demo.Pointer) -> bloodbane.FrameInput {
+	bloodbane.FrameInput {
+		pointer_x: pointer.x,
+		pointer_y: pointer.y,
+		pointer_down: pointer.down,
+		pointer_pressed: pointer.pressed,
+		pointer_released: pointer.released,
+		dt: bloodbane_demo.DEMO_DT,
+	}
+}
+
+priv fn demo_name_chars() -> [str; 12] {
+	["A", "d", "a", " ", "L", "o", "v", "e", "l", "a", "c", "e"]
+}
+
+priv fn demo_name2_chars() -> [str; 9] {
+	["B", "l", "o", "o", "d", "b", "a", "n", "e"]
+}
+
+priv fn demo_filter_chars() -> [str; 5] {
+	["p", "a", "n", "e", "l"]
+}
+
+fn demo_type_name2(mut demo: bloodbane_demo.Demo, frame: u64) {
+	if frame < NAME2_TYPE_START || frame > NAME2_TYPE_END {
+		return ()
+	}
+	let chars = bloodbane_demo.demo_name2_chars()
+	let index = frame - NAME2_TYPE_START
+	if index >= 9u64 {
+		return ()
+	}
+	demo.name = bloodbane.field_insert_text(mut demo.ui, KEY_NAME, demo.name, chars[index], 24u64)
+}
+
+fn demo_type_filter(mut demo: bloodbane_demo.Demo, frame: u64) {
+	if frame < FILTER_TYPE_START || frame > FILTER_TYPE_END {
+		return ()
+	}
+	let chars = bloodbane_demo.demo_filter_chars()
+	let index = frame - FILTER_TYPE_START
+	if index >= 5u64 {
+		return ()
+	}
+	demo.filter = bloodbane.field_insert_text(mut demo.ui, KEY_FILTER, demo.filter, chars[index], 24u64)
+}
+
+/// Advances the demo by one deterministic scripted frame.
+pub fn bloodbane_demo.demo_step<M: bloodbane.TextLayout>(
+	mut demo: bloodbane_demo.Demo,
+	metrics: M,
+	frame: u64,
+) {
+	demo.frame = frame
+	let pointer = bloodbane_demo.demo_script_pointer(frame)
+	let input = bloodbane_demo.demo_pointer_input(pointer)
+	bloodbane.begin_frame(mut demo.ui, input)
+	if pointer.pressed {
+		demo.keyboard_focused = false
+	}
+	let theme = bloodbane.Theme.dark()
+	let field_style = bloodbane.Theme.field_with(theme, 14.0f32, 6.0f32)
+
+	let save_clicked = bloodbane.button_update(
+		mut demo.ui,
+		input,
+		KEY_SAVE,
+		bloodbane_demo.save_rect(),
+		bloodbane.ControlState { enabled: true, focused: demo.keyboard_focused },
+	)
+	if save_clicked {
+		demo.save_clicks += 1u64
+		demo.status = "Saved changes."
+		demo.progress_target = 0.55f32
+		demo.pulse = bloodbane.Anim.at(1.0f32)
+		demo.pulse.retarget(0.0f32, 0.7f32)
+	}
+	let sound_clicked = bloodbane.button_update(
+		mut demo.ui,
+		input,
+		KEY_SOUND,
+		bloodbane_demo.sound_rect(),
+		bloodbane.ControlState { enabled: true, focused: false },
+	)
+	if sound_clicked {
+		demo.sound_on = !demo.sound_on
+		demo.status = if demo.sound_on { "Sound on." } else { "Sound off." }
+		if demo.sound_on {
+			demo.progress_target = 0.72f32
+		}
+		demo.pulse = bloodbane.Anim.at(1.0f32)
+		demo.pulse.retarget(0.0f32, 0.7f32)
+	}
+	let cancel_clicked = bloodbane.button_update(
+		mut demo.ui,
+		input,
+		KEY_CANCEL,
+		bloodbane_demo.cancel_rect(),
+		bloodbane.ControlState { enabled: true, focused: false },
+	)
+	if cancel_clicked {
+		demo.cancel_clicks += 1u64
+		demo.status = "Cancelled. Long status text checks fitted truncation inside the panel."
+	}
+	let disabled_clicked = bloodbane.button_update(
+		mut demo.ui,
+		input,
+		KEY_DISABLED,
+		bloodbane_demo.disabled_rect(),
+		bloodbane.ControlState { enabled: false, focused: false },
+	)
+	if disabled_clicked {
+		demo.disabled_clicks += 1u64
+	}
+	let name_pressed = bloodbane.field_update(
+		mut demo.ui,
+		metrics,
+		input,
+		KEY_NAME,
+		bloodbane_demo.name_rect(),
+		demo.name,
+		field_style,
+		true,
+	)
+	let _ = name_pressed
+	let _ = bloodbane.field_update(
+		mut demo.ui,
+		metrics,
+		input,
+		KEY_FILTER,
+		bloodbane_demo.filter_rect(),
+		demo.filter,
+		field_style,
+		true,
+	)
+
+	// Scripted text edits after focus/selection updates.
+	if frame >= NAME_TYPE_START && frame <= NAME_TYPE_END {
+		let chars = bloodbane_demo.demo_name_chars()
+		let index = frame - NAME_TYPE_START
+		if index < 12u64 {
+			demo.name = bloodbane.field_insert_text(mut demo.ui, KEY_NAME, demo.name, chars[index], 24u64)
+		}
+	}
+	bloodbane_demo.demo_type_name2(mut demo, frame)
+	if frame == CLEAR_FRAME {
+		let before = demo.name.clone()
+		demo.name = bloodbane.field_backspace(mut demo.ui, KEY_NAME, demo.name)
+		if demo.name != before {
+			demo.status = "Cleared the selected name."
+		}
+	}
+	bloodbane_demo.demo_type_filter(mut demo, frame)
+	if frame >= FILTER_TYPE_START && frame <= FILTER_TYPE_END {
+		demo.status = "Filtering: ${demo.filter}"
+	}
+	if frame == FILTER_TYPE_END {
+		demo.progress_target = 1.0f32
+	}
+
+	if bloodbane.State.field_selection(demo.ui, KEY_NAME) is .Some(_) {
+		demo.selection_seen = true
+	}
+	if bloodbane.State.field_caret(demo.ui, KEY_NAME) is .Some(9u64) && demo.name == "Bloodbane" {
+		demo.caret_seen = true
+	}
+	if demo.name.is_empty() {
+		demo.placeholder_seen = true
+	}
+	if frame == BLUR_RELEASE_FRAME && !bloodbane.State.is_field_focused(demo.ui, KEY_NAME) {
+		demo.blur_seen = true
+	}
+	if frame == FILTER_PRESS_FRAME && !bloodbane.State.is_field_focused(demo.ui, KEY_NAME) {
+		demo.blur_seen = true
+	}
+
+	demo.progress.retarget(demo.progress_target, 0.45f32)
+	let _ = demo.progress.step(bloodbane_demo.DEMO_DT)
+	let _ = demo.pulse.step(bloodbane_demo.DEMO_DT)
+}
+
+/// True when every scripted interaction produced its expected end state.
+pub fn bloodbane_demo.demo_verify(demo: bloodbane_demo.Demo) -> bool {
+	demo.save_clicks == 1u64
+		&& demo.cancel_clicks == 1u64
+		&& demo.disabled_clicks == 0u64
+		&& demo.sound_on
+		&& demo.name == "Bloodbane"
+		&& demo.filter == "panel"
+		&& demo.selection_seen
+		&& demo.blur_seen
+		&& demo.placeholder_seen
+		&& demo.caret_seen
+		&& demo.progress.value >= 0.99f32
+}
+
+pub fn bloodbane_demo.demo_summary(demo: bloodbane_demo.Demo) -> str {
+	let progress = (std.f32.clamp(demo.progress.value, 0.0f32, 1.0f32) * 100.0f32).to_u32()
+	let checks = if bloodbane_demo.demo_verify(demo) { "passed" } else { "failed" }
+	"save=${demo.save_clicks} cancel=${demo.cancel_clicks} disabled=${demo.disabled_clicks} sound=${demo.sound_on} name=${demo.name} filter=${demo.filter} selection=${demo.selection_seen} blur=${demo.blur_seen} placeholder=${demo.placeholder_seen} caret=${demo.caret_seen} progress=${progress}% checks=${checks}"
+}
+
+/// Paints the complete Bloodbane component demo into any Bloodbane painter.
+pub fn bloodbane_demo.demo_paint<P: bloodbane.Painter>(
+	mut painter: P,
+	demo: bloodbane_demo.Demo,
+) {
+	let theme = bloodbane.Theme.dark()
+	let primary = bloodbane.Theme.button_with(theme, bloodbane.ButtonKind.Primary, 14.0f32, 8.0f32)
+	let secondary = bloodbane.Theme.button_with(theme, bloodbane.ButtonKind.Secondary, 13.0f32, 7.0f32)
+	let disabled_base = bloodbane.Theme.button_with(theme, bloodbane.ButtonKind.Secondary, 13.0f32, 7.0f32)
+	let disabled_style = bloodbane.ButtonStyle { disabled: true, ..disabled_base }
+	let field_style = bloodbane.Theme.field_with(theme, 14.0f32, 6.0f32)
+	let progress_style = bloodbane.Theme.progress_style(theme)
+
+	// Background and header.
+	bloodbane.panel(
+		mut painter,
+		bloodbane.Rect.new(0.0f32, 0.0f32, bloodbane_demo.DEMO_WIDTH, bloodbane_demo.DEMO_HEIGHT),
+		0.0f32,
+		theme.background,
+	)
+	bloodbane.panel(
+		mut painter,
+		bloodbane_demo.demo_rect(16.0f32, 14.0f32, 608.0f32, 48.0f32),
+		10.0f32,
+		theme.panel,
+	)
+	bloodbane.label(mut painter, 32.0f32, 22.0f32, 22.0f32, "Bloodbane", theme.text)
+	bloodbane.label_aligned(
+		mut painter,
+		608.0f32,
+		30.0f32,
+		11.0f32,
+		bloodbane.ALIGN_RIGHT,
+		"Immediate-mode UI demo",
+		theme.muted,
+	)
+
+	// Left panel: buttons, toggle, disabled control, progress, pulse animation, fitted status.
+	bloodbane.panel(
+		mut painter,
+		bloodbane_demo.demo_rect(16.0f32, 72.0f32, 300.0f32, 272.0f32),
+		10.0f32,
+		theme.panel,
+	)
+	bloodbane.label(mut painter, 32.0f32, 84.0f32, 12.0f32, "CONTROLS", theme.muted)
+	bloodbane.button_paint(
+		mut painter,
+		demo.ui,
+		KEY_SAVE,
+		bloodbane_demo.save_rect(),
+		if demo.save_clicks > 0u64 { "Saved" } else { "Save changes" },
+		primary,
+		bloodbane.ControlState { focused: demo.keyboard_focused, active: false },
+	)
+	let sound_label = if demo.sound_on { "Sound: ON" } else { "Sound: OFF" }
+	bloodbane.button_paint(
+		mut painter,
+		demo.ui,
+		KEY_SOUND,
+		bloodbane_demo.sound_rect(),
+		sound_label,
+		secondary,
+		bloodbane.ControlState { active: demo.sound_on },
+	)
+	bloodbane.button_paint(
+		mut painter,
+		demo.ui,
+		KEY_CANCEL,
+		bloodbane_demo.cancel_rect(),
+		"Cancel",
+		secondary,
+		bloodbane.ControlState {},
+	)
+	bloodbane.button_paint(
+		mut painter,
+		demo.ui,
+		KEY_DISABLED,
+		bloodbane_demo.disabled_rect(),
+		"Disabled",
+		disabled_style,
+		bloodbane.ControlState {},
+	)
+	bloodbane.label(mut painter, 32.0f32, 246.0f32, 12.0f32, "Progress", theme.text)
+	let pct = "${(std.f32.clamp(demo.progress.value, 0.0f32, 1.0f32) * 100.0f32).to_u32()}%"
+	bloodbane.label_aligned(mut painter, 300.0f32, 246.0f32, 12.0f32, bloodbane.ALIGN_RIGHT, pct, theme.text)
+	bloodbane.progress_bar(mut painter, bloodbane_demo.progress_rect(), demo.progress.value, progress_style)
+	bloodbane.progress_bar(mut painter, bloodbane_demo.pulse_rect(), demo.pulse.value, progress_style)
+	let status_ink = bloodbane.Color.mix(theme.text, theme.accent, demo.pulse.value * 0.8f32)
+	bloodbane.label_fitted(mut painter, 32.0f32, 328.0f32, 12.0f32, demo.status, status_ink, 268.0f32)
+
+	// Right panel: fields, caret/selection readout, hints.
+	bloodbane.panel(
+		mut painter,
+		bloodbane_demo.demo_rect(328.0f32, 72.0f32, 296.0f32, 272.0f32),
+		10.0f32,
+		theme.panel,
+	)
+	bloodbane.label(mut painter, 344.0f32, 84.0f32, 12.0f32, "TEXT FIELDS", theme.muted)
+	bloodbane.label(mut painter, 344.0f32, 102.0f32, 12.0f32, "Player name", theme.text)
+	bloodbane.field_paint(
+		mut painter,
+		demo.ui,
+		KEY_NAME,
+		bloodbane_demo.name_rect(),
+		demo.name,
+		"(empty)",
+		field_style,
+	)
+	bloodbane.label(mut painter, 344.0f32, 148.0f32, 12.0f32, "Filter", theme.text)
+	bloodbane.field_paint(
+		mut painter,
+		demo.ui,
+		KEY_FILTER,
+		bloodbane_demo.filter_rect(),
+		demo.filter,
+		"Type to filter",
+		field_style,
+	)
+	let caret_text = match bloodbane.State.field_caret(demo.ui, KEY_NAME) {
+		.Some(index) => "caret ${index}",
+		.None => "blurred",
+	}
+	let selection_text = match bloodbane.State.field_selection(demo.ui, KEY_NAME) {
+		.Some((start, end)) => "selected ${start}..${end}",
+		.None => "no selection",
+	}
+	let readout = "Name: ${caret_text}, ${selection_text}"
+	bloodbane.label_fitted(mut painter, 344.0f32, 222.0f32, 12.0f32, readout, theme.muted, 264.0f32)
+	bloodbane.label(mut painter, 344.0f32, 252.0f32, 12.0f32, "Click a field; drag to select.", theme.text)
+	bloodbane.label(mut painter, 344.0f32, 272.0f32, 12.0f32, "Type, Backspace, and the caret blink.", theme.text)
+	bloodbane.label_fitted(
+		mut painter,
+		344.0f32,
+		304.0f32,
+		12.0f32,
+		"Theme.accent fills primary buttons, active toggles, focused fields and the progress bar.",
+		theme.muted,
+		264.0f32,
+	)
+	bloodbane.label_aligned(
+		mut painter,
+		608.0f32,
+		328.0f32,
+		11.0f32,
+		bloodbane.ALIGN_RIGHT,
+		"v0.1 · 640x360",
+		theme.muted,
+	)
+}
