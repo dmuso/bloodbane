@@ -89,9 +89,10 @@ hit-testing needs no drawing surface. `Painter` provides `rect`, `text`,
 `truncate` plus the same layout methods for painting (buttons and fields centre
 labels on their rect);
 `bloodbane.Color` and `bloodbane.Rect` are plain values. `bloodbane.*` also ships
-`label_aligned`, `label_fitted`, toggles (`button_paint` with
-`ControlState.active` paints `on_bg`) and `Anim` (smoothstep transition) for
-building blocks.
+`label_aligned`, `label_fitted`, `progress_bar(painter, rect, value, style)`
+(clamped 0..1 fill, `Theme.progress_style()` tokens), toggles (`button_paint`
+with `ControlState.active` paints `on_bg`) and `Anim` (smoothstep transition)
+for building blocks.
 
 ## Tests
 
