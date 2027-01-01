@@ -24,14 +24,14 @@ always produces the same state and the same pixels.
 - **One source of styling.** `Theme` holds palette tokens and
   `Theme.button(kind)` / `Theme.field()` / `Theme.progress_style()` factories.
   Primary buttons, active toggles and focused fields share the accent fill.
-- **Executable documentation.** `pkg/bloodbane_demo` exercises every component
+- **Executable documentation.** `demos/shared` exercises every component
   on a scripted 72-frame timeline. Each engine renders the same timeline in
   `make test-e2e`; the captured GIFs below are generated from those runs and the
   README demo section is refreshed automatically by the pipeline.
 
 ## Quick start
 
-Bloodbane is a root Blood package named `bloodbane` (`caps: []`, `deps: []`).
+Bloodbane is a root Blood package named `bloodbane` (`caps: []`, `deps: []`). Demo code is self-contained under `demos/`: `demos/shared` is the engine-neutral screen and scripted timeline; each `demos/<engine>/` holds that engine's adapter and runner. Bloody's packages are members of the root workspace; OrcBlood and Bloodshot sources are staged into gitignored `vendor/<engine>/` because those engines own their project layout and build commands.
 Consume it from another workspace as a member, `.Path`, or pinned `.Git`
 dependency. A minimal screen:
 
@@ -71,7 +71,7 @@ bloodbane.button_paint(
 bloodbane.field_paint(mut painter, state, "name", name_rect, name, "(empty)", field_style)
 ```
 
-See `pkg/bloodbane_demo/demo.blood` for a complete screen using every component.
+See `demos/shared/demo.blood` for a complete screen using every component.
 
 ## Components and API
 
@@ -131,13 +131,18 @@ See `pkg/bloodbane_demo/demo.blood` for a complete screen using every component.
 ├── package.blood             # bloodbane library manifest (root package, deps: [])
 ├── src/                      # library sources (color, core, painter, style, widgets)
 ├── tests/                    # library unit tests
-├── pkg/
-│   ├── bloodbane_demo/       # shared scripted demo UI + unit tests (pure Blood)
-│   ├── bloodbane_render/     # Bloody adapter (Draw2D + FontAtlas)
-│   └── bloodbane_bloody_demo/# Bloody headless frame-capture runner
 ├── demos/
-│   ├── orcblood/             # OrcBlood game + kit.Words adapter (staged into vendor/orcblood)
-│   └── bloodshot/            # Bloodshot film + Stage adapter (staged into vendor/bloodshot)
+│   ├── shared/               # engine-neutral scripted demo UI + unit tests
+│   ├── bloody/
+│   │   ├── adapter/          # Bloody adapter (Draw2D + FontAtlas)
+│   │   └── runner/           # Bloody headless frame-capture runner
+│   ├── orcblood/
+│   │   ├── game/             # OrcBlood game runner
+│   │   └── adapter/          # kit.Words adapter
+│   └── bloodshot/
+│       ├── package.blood     # staging boundary marker
+│       ├── adapter.blood     # Bloodshot Stage adapter
+│       └── bloodbane_demo.blood # Bloodshot film runner
 ├── scripts/                  # vendor setup, e2e validation, GIF encoding, README update
 ├── docs/media/               # generated animated GIFs committed for README display
 ├── flake.nix / flake.lock    # pinned Blood 0.0.29, Bloody, OrcBlood, Bloodshot, wgpu-native
@@ -170,7 +175,7 @@ engine-pinned toolchain under `~/.local/share/orc-blood` (override with
 ### Verification commands
 
 ```sh
-make test       # Bloodbane + pkg/bloodbane_demo unit tests (blood test)
+make test       # Bloodbane + demos/shared unit tests (blood test)
 make check      # blood check + blood lint on library, demo, adapters
 make lint       # blood lint over src/, tests/ and demo packages
 make test-e2e   # capture Bloody + OrcBlood + Bloodshot demos, validate frames, encode GIFs, update README
@@ -204,7 +209,7 @@ Bloodbane controls rendered through OrcBlood's headless runner.
 Bloodbane controls rendered through Bloodshot's 2D stage.
 <!-- END:DEMOS -->
 
-All three engines render the same `pkg/bloodbane_demo` timeline: panel, labels
+All three engines render the same `demos/shared` timeline: panel, labels
 with left/center/right alignment and fitted truncation, primary/secondary
 buttons, disabled button, active toggle, focus ring, fields with placeholder,
 typing, caret blink, blur and drag selection, progress bar, pulse animation and
@@ -233,8 +238,8 @@ selection/blur/placeholder/caret seen, progress 100%, `checks=passed`).
 
 Reference adapters:
 
-- Bloody: `pkg/bloodbane_render/painter.blood` (over `render.Draw2D` and
-  `render.FontAtlas`; `pkg/bloodbane_bloody_demo/main.blood` shows headless
+- Bloody: `demos/bloody/adapter/painter.blood` (over `render.Draw2D` and
+  `render.FontAtlas`; `demos/bloody/runner/main.blood` shows headless
   frame capture).
 - OrcBlood: `demos/orcblood/adapter/painter.blood` (records into `kit.Words`;
   `demos/orcblood/game/game.blood` steps the demo timeline every 5 ticks).
@@ -244,9 +249,9 @@ Reference adapters:
 
 ### Agent workflow
 
-- Read this README and `pkg/bloodbane_demo/demo.blood` before adding a widget.
+- Read this README and `demos/shared/demo.blood` before adding a widget.
 - Library code stays in `src/` with tests in `tests/` (helpers in `*_tests.blood`
-  are preferred); demo timeline and UI composition live in `pkg/bloodbane_demo`.
+  are preferred); demo timeline and UI composition live in `demos/shared`.
   New widgets must appear in the demo and be exercised by `make test` and
   `make test-e2e`.
 - No wall clock, no hidden globals, no per-frame state rebuild; step animations
@@ -269,6 +274,6 @@ controls, hover/press colour settling, focus rings, fields, caret/selection
 editing, truncation, theme factories, contrast, progress bars, colour helpers
 (`tests/bloodbane_tests.blood`), and the complete scripted demo timeline,
 disabled-control/blur/selection behaviour and paint output
-(`pkg/bloodbane_demo/demo_tests.blood`). End-to-end tests drive real engine
+(`demos/shared/demo_tests.blood`). End-to-end tests drive real engine
 renderers headlessly and validate both runtime assertions and captured frames
 (`make test-e2e`).

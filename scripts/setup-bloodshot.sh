@@ -31,8 +31,8 @@ mkdir -p \
 
 cp "$ROOT/package.blood" "$STAGE/libs/bloodbane/package.blood"
 cp "$ROOT/src/"*.blood "$STAGE/libs/bloodbane/src/"
-cp "$ROOT/pkg/bloodbane_demo/package.blood" "$STAGE/libs/bloodbane_demo/package.blood"
-cp "$ROOT/pkg/bloodbane_demo/demo.blood" "$STAGE/libs/bloodbane_demo/demo.blood"
+cp "$ROOT/demos/shared/package.blood" "$STAGE/libs/bloodbane_demo/package.blood"
+cp "$ROOT/demos/shared/demo.blood" "$STAGE/libs/bloodbane_demo/demo.blood"
 cp "$ROOT/demos/bloodshot/adapter.blood" "$STAGE/src/examples/studies/bloodbane_adapter.blood"
 cp "$ROOT/demos/bloodshot/bloodbane_demo.blood" "$STAGE/src/examples/studies/bloodbane_demo.blood"
 

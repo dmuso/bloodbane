@@ -13,10 +13,10 @@ DEMO_WIDTH := 640
 DEMO_HEIGHT := 360
 GATE_TIMEOUT := 240
 
-UNIT_TEST_PACKAGES := bloodbane pkg/bloodbane_demo
-CHECK_PACKAGES := bloodbane pkg/bloodbane_demo pkg/bloodbane_render pkg/bloodbane_bloody_demo
-LINT_PATHS := src tests pkg/bloodbane_demo pkg/bloodbane_render pkg/bloodbane_bloody_demo
-BLOODY_SOURCES := package.blood workspace.blood package.lock $(shell find src pkg/bloodbane_demo pkg/bloodbane_render pkg/bloodbane_bloody_demo -name '*.blood' | sort)
+UNIT_TEST_PACKAGES := bloodbane demos/shared
+CHECK_PACKAGES := bloodbane demos/shared demos/bloody/adapter demos/bloody/runner
+LINT_PATHS := src tests demos/shared demos/bloody/adapter demos/bloody/runner
+BLOODY_SOURCES := package.blood workspace.blood package.lock $(shell find src demos/shared demos/bloody -name '*.blood' | sort)
 
 .PHONY: help fetch test check lint bloody-build bloody-e2e orcblood-e2e bloodshot-e2e test-e2e e2e
 
