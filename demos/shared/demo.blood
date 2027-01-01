@@ -37,10 +37,10 @@ pub const bloodbane_demo.DISABLED_RELEASE_FRAME: u64 = 65u64
 pub const bloodbane_demo.CANCEL_PRESS_FRAME: u64 = 66u64
 pub const bloodbane_demo.CANCEL_RELEASE_FRAME: u64 = 67u64
 
-// Scripted pointer targets in logical viewport units. They match the fixed
-// widget geometry declared by `demo_view`: the left panel Save button spans
-// y=112..148, the Sound toggle y=156..190, the Cancel/Disabled row y=198..230,
-// the name field y=132..166 and the filter field y=194..228.
+// Scripted pointer targets in logical viewport units. They land inside the
+// fixed widget rects laid out by `demo_view` (left panel controls, Cancel and
+// Disabled buttons, right panel name and filter fields) and are independent of
+// text metrics; keep them in sync when changing that layout.
 const SAVE_POINT_X: f32 = 166.0f32
 const SAVE_POINT_Y: f32 = 130.0f32
 const SOUND_POINT_X: f32 = 166.0f32
@@ -78,9 +78,10 @@ pub enum bloodbane_demo.Msg {
 	FilterEvent(bloodbane.FieldEvent)
 }
 
-/// Presentation-only demo state; every field is owned by the caller. The
-/// field readout fields are updated from `FieldEvent` messages and therefore
-/// lag focus/caret/selection changes by one frame.
+/// Presentation-only demo state; every field is owned by the caller. The name
+/// readout fields (`name_focused`, `name_caret`, `name_anchor`) are updated
+/// from `NameEvent` messages and therefore lag focus/caret/selection changes
+/// by one frame.
 pub struct bloodbane_demo.Demo {
 	pub name: str
 	pub filter: str
@@ -92,7 +93,6 @@ pub struct bloodbane_demo.Demo {
 	pub progress_target: f32
 	pub progress: bloodbane.Anim
 	pub pulse: bloodbane.Anim
-	pub frame: u64
 	pub selection_seen: bool
 	pub blur_seen: bool
 	pub placeholder_seen: bool
@@ -100,11 +100,6 @@ pub struct bloodbane_demo.Demo {
 	pub name_focused: bool
 	pub name_caret: u64
 	pub name_anchor: u64
-	pub name_dragging: bool
-	pub filter_focused: bool
-	pub filter_caret: u64
-	pub filter_anchor: u64
-	pub filter_dragging: bool
 }
 
 pub fn bloodbane_demo.demo_new() -> bloodbane_demo.Demo {
@@ -119,7 +114,6 @@ pub fn bloodbane_demo.demo_new() -> bloodbane_demo.Demo {
 		progress_target: 0.15f32,
 		progress: bloodbane.Anim.at(0.0f32),
 		pulse: bloodbane.Anim.at(0.0f32),
-		frame: 0u64,
 		selection_seen: false,
 		blur_seen: false,
 		placeholder_seen: false,
@@ -127,11 +121,6 @@ pub fn bloodbane_demo.demo_new() -> bloodbane_demo.Demo {
 		name_focused: false,
 		name_caret: 0u64,
 		name_anchor: 0u64,
-		name_dragging: false,
-		filter_focused: false,
-		filter_caret: 0u64,
-		filter_anchor: 0u64,
-		filter_dragging: false,
 	}
 }
 
@@ -438,7 +427,6 @@ pub fn bloodbane_demo.demo_update(mut app: bloodbane_demo.Demo, move msg: bloodb
 			app.name = ev.text.clone()
 			app.name_caret = ev.caret
 			app.name_anchor = ev.anchor
-			app.name_dragging = ev.dragging
 			app.name_focused = ev.focused
 			if ev.focused && ev.anchor != ev.caret {
 				app.selection_seen = true
@@ -456,10 +444,6 @@ pub fn bloodbane_demo.demo_update(mut app: bloodbane_demo.Demo, move msg: bloodb
 		bloodbane_demo.Msg.FilterEvent(ev) => {
 			let changed = app.filter != ev.text
 			app.filter = ev.text.clone()
-			app.filter_caret = ev.caret
-			app.filter_anchor = ev.anchor
-			app.filter_dragging = ev.dragging
-			app.filter_focused = ev.focused
 			if changed {
 				app.status = "Filtering: ${app.filter}"
 			}
@@ -665,7 +649,6 @@ pub fn bloodbane_demo.demo_step<M: bloodbane.TextLayout>(
 	metrics: M,
 	frame: u64,
 ) {
-	demo.frame = frame
 	let pointer = bloodbane_demo.demo_script_pointer(frame)
 	let input = bloodbane_demo.demo_script_input(pointer, frame)
 	ui.advance(

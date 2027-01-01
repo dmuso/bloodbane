@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Provision the pinned Bloody package tree and wgpu-native SDK into the ignored
-# vendor directory for the Nix dev shell.
+# vendor directory for the Nix dev shell. Invoked by the `bloody` shell hook in
+# flake.nix (nix develop .#bloody), which exports BLOODY_SRC and BLOODY_WGPU.
 set -euo pipefail
 
 if [[ -z "${BLOODY_SRC:-}" || -z "${BLOODY_WGPU:-}" ]]; then
-    echo "setup-vendor.sh must run inside the Blood Nix dev shell (nix develop .#bloody)" >&2
+    echo "setup-bloody.sh must run inside the Bloody Nix dev shell (nix develop .#bloody)" >&2
     exit 1
 fi
 

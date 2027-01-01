@@ -52,6 +52,24 @@ priv fn bloodbane.ltest_default_metrics() -> bloodbane.LayoutTestMetrics {
 	bloodbane.LayoutTestMetrics {}
 }
 
+/// Offset-based metrics for empty-label height and epoch invalidation tests.
+@derive(Copy, std.Show)
+priv struct bloodbane.LayoutOffsetMetrics {
+	pub char_w: f32 = 10.0f32
+	pub offset: f32 = 5.0f32
+}
+
+impl bloodbane.TextLayout for bloodbane.LayoutOffsetMetrics {
+	fn text_width(p: bloodbane.LayoutOffsetMetrics, text: str, size: f32) -> f32 {
+		let _ = size
+		text_len(text).to_f32() * p.char_w
+	}
+	fn text_center_offset(p: bloodbane.LayoutOffsetMetrics, size: f32) -> f32 {
+		let _ = size
+		p.offset
+	}
+}
+
 priv fn bloodbane.ltest_new_scratch() -> LayoutScratch {
 	layout_scratch_new()
 }
@@ -109,7 +127,7 @@ priv fn bloodbane.ltest_frame_diff(
 ) -> bloodbane.UiStats {
 	let oracle = layout_oracle(mut nodes, bounds, metrics)
 	let stats = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats)
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats, true)
 	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
 	stats
 }
@@ -123,8 +141,8 @@ priv fn bloodbane.ltest_clean_layout_budget(
 	metrics: bloodbane.LayoutTestMetrics,
 	mut scratch: LayoutScratch,
 	mut stats: bloodbane.UiStats,
-) {
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats)
+) -> bool {
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats, false)
 }
 
 test "flex row places fixed items with gap and alignment" {
@@ -485,6 +503,41 @@ test "widget intrinsic sizes follow theme padding, minimum height and recursive 
 	assert(bloodbane.ltest_rect_is(pan_nodes[p2].rel_rect, 10.0f32, 23.0f32, 20.0f32, 8.0f32))
 }
 
+test "auto-sized heap-backed label button and field measure payload text directly" {
+	let theme = bloodbane.Theme {}
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let long = ""
+	std.text.push(mut long, "abcdefghijklmnopqrst")
+	std.text.push(mut long, "uvwxyz0123456789")
+	let short = ""
+	std.text.push(mut short, "another heap text")
+	std.text.push(mut short, " long enough to allocate")
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		align: bloodbane.Align.Start,
+	}, theme))
+	let label = bloodbane.ltest_add(mut nodes, panel, node_label(long, bloodbane.LabelOpts {
+		size: 10.0f32,
+	}, theme))
+	let button = bloodbane.ltest_add(mut nodes, panel, node_button(short, bloodbane.ButtonOpts {
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let field = bloodbane.ltest_add(mut nodes, panel, node_field(short, long, bloodbane.FieldOpts {
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let stats = bloodbane.UiStats {}
+	layout_run(mut nodes, rect_new(0.0f32, 0.0f32, 1000.0f32, 300.0f32), metrics, mut scratch, mut stats, true)
+	// Label: payload text width and 2*center_offset height.
+	assert(bloodbane.ltest_rect_is(nodes[label].rel_rect, 0.0f32, 0.0f32, 360.0f32, 10.0f32))
+	// Button: payload text width + 2*pad_x, minimum height 24.
+	assert(bloodbane.ltest_rect_is(nodes[button].rel_rect, 0.0f32, 10.0f32, 434.0f32, 24.0f32))
+	// Field: max(value, placeholder) width + 2*pad_x, minimum height 24.
+	assert(bloodbane.ltest_rect_is(nodes[field].rel_rect, 0.0f32, 34.0f32, 434.0f32, 24.0f32))
+	assert(stats.text_measures == 4u64)
+}
+
 test "toggle intrinsic matches button and keeps resolved active payload" {
 	let theme = bloodbane.Theme {}
 	let nodes: Vec<Node> = []
@@ -522,7 +575,7 @@ test "first frame measures and arranges every node" {
 	let _ = label
 	let stats = bloodbane.UiStats {}
 	let scratch = bloodbane.ltest_new_scratch()
-	layout_run(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), bloodbane.ltest_default_metrics(), mut scratch, mut stats)
+	layout_run(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), bloodbane.ltest_default_metrics(), mut scratch, mut stats, true)
 	assert(stats.layout_passes == 1u64)
 	assert(stats.nodes_measured == nodes.len())
 	assert(stats.nodes_arranged == nodes.len())
@@ -544,7 +597,7 @@ test "animation-only and identical rebuild frames perform zero layout work" {
 		height: bloodbane.Dimension.Fixed(30.0f32),
 	}, bloodbane.Theme {}))
 	let stats0 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0, true)
 	assert(stats0.layout_passes == 1u64)
 	// Animate retained state only; no layout inputs change.
 	let old = nodes
@@ -565,7 +618,7 @@ test "animation-only and identical rebuild frames perform zero layout work" {
 	}, bloodbane.Theme {}))
 	bloodbane.ltest_reconcile(old, mut next)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1, true)
 	assert(stats1.layout_passes == 0u64)
 	assert(stats1.nodes_measured == 0u64)
 	assert(stats1.nodes_arranged == 0u64)
@@ -575,8 +628,12 @@ test "animation-only and identical rebuild frames perform zero layout work" {
 	assert(bloodbane.ltest_near(next[nfield].state.hover.value, 0.5f32))
 	// Clean path must also allocate nothing.
 	let stats2 = bloodbane.UiStats {}
-	bloodbane.ltest_clean_layout_budget(mut next, bounds, metrics, mut scratch, mut stats2)
+	let ran = bloodbane.ltest_clean_layout_budget(mut next, bounds, metrics, mut scratch, mut stats2)
+	assert(!ran)
 	assert(stats2.layout_passes == 0u64)
+	assert(stats2.nodes_measured == 0u64)
+	assert(stats2.nodes_arranged == 0u64)
+	assert(stats2.text_measures == 0u64)
 }
 
 test "fixed-size field value changes perform zero layout but update the node payload" {
@@ -590,7 +647,7 @@ test "fixed-size field value changes perform zero layout but update the node pay
 		height: bloodbane.Dimension.Fixed(30.0f32),
 	}, bloodbane.Theme {}))
 	let stats0 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0, true)
 	let rect0 = nodes[field].rel_rect
 	let old = nodes
 	let next: Vec<Node> = []
@@ -601,7 +658,7 @@ test "fixed-size field value changes perform zero layout but update the node pay
 	}, bloodbane.Theme {}))
 	bloodbane.ltest_reconcile(old, mut next)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1, true)
 	assert(stats1.layout_passes == 0u64)
 	assert(stats1.nodes_measured == 0u64)
 	assert(stats1.nodes_arranged == 0u64)
@@ -629,7 +686,7 @@ test "fixed-size button and progress changes perform zero layout" {
 		height: bloodbane.Dimension.Fixed(10.0f32),
 	}, theme))
 	let stats0 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0, true)
 	assert(stats0.text_measures == 0u64)
 	let old = nodes
 	let next: Vec<Node> = []
@@ -646,7 +703,7 @@ test "fixed-size button and progress changes perform zero layout" {
 	}, theme))
 	bloodbane.ltest_reconcile(old, mut next)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1, true)
 	assert(stats1.layout_passes == 0u64)
 	assert(stats1.nodes_measured == 0u64)
 	assert(stats1.nodes_arranged == 0u64)
@@ -678,7 +735,7 @@ test "single label text change measures only the affected path and ancestors" {
 		align_self: .Some(bloodbane.Align.Start),
 	}, bloodbane.Theme {}))
 	let stats0 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0, true)
 	let _ = label
 
 	let old = nodes
@@ -695,7 +752,7 @@ test "single label text change measures only the affected path and ancestors" {
 	bloodbane.ltest_reconcile(old, mut next)
 	let oracle = layout_oracle(mut next, bounds, metrics)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1, true)
 	assert(bloodbane.ltest_matches_oracle(next, oracle))
 	assert(stats1.layout_passes == 1u64)
 	assert(stats1.nodes_measured == 3u64)
@@ -715,12 +772,12 @@ test "root bounds resize arranges without remeasuring text" {
 	let label = bloodbane.ltest_add(mut nodes, panel, node_label("Hello", bloodbane.LabelOpts {}, bloodbane.Theme {}))
 	let bounds0 = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
 	let stats0 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds0, metrics, mut scratch, mut stats0)
+	layout_run(mut nodes, bounds0, metrics, mut scratch, mut stats0, true)
 	let _ = label
 	let bounds1 = rect_new(0.0f32, 0.0f32, 300.0f32, 120.0f32)
 	let oracle = layout_oracle(mut nodes, bounds1, metrics)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds1, metrics, mut scratch, mut stats1)
+	layout_run(mut nodes, bounds1, metrics, mut scratch, mut stats1, true)
 	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
 	assert(stats1.layout_passes == 1u64)
 	assert(stats1.nodes_measured == 0u64)
@@ -754,16 +811,16 @@ test "metrics epoch change remeasures metric-dependent widgets only" {
 	let _ = auto_field
 	let m0 = bloodbane.LayoutTestMetrics { char_w: 10.0f32 }
 	let stats0 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, m0, mut scratch, mut stats0)
+	layout_run(mut nodes, bounds, m0, mut scratch, mut stats0, true)
 	assert(stats0.nodes_measured == 5u64)
 	assert(stats0.text_measures == 4u64)
 	let fixed_rect0 = nodes[fixed_field].rel_rect
 
 	let m1 = bloodbane.LayoutTestMetrics { char_w: 20.0f32 }
-	layout_invalidate_metrics(mut nodes)
+	let _ = layout_invalidate_metrics(mut nodes)
 	let oracle = layout_oracle(mut nodes, bounds, m1)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, m1, mut scratch, mut stats1)
+	layout_run(mut nodes, bounds, m1, mut scratch, mut stats1, true)
 	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
 	assert(stats1.layout_passes == 1u64)
 	assert(stats1.nodes_measured == 4u64)
@@ -803,7 +860,7 @@ test "theme font size change dirties auto text widgets and matches oracle" {
 	bloodbane.ltest_reconcile(nodes0, mut nodes1)
 	let oracle = layout_oracle(mut nodes1, bounds, metrics)
 	let stats1 = bloodbane.UiStats {}
-	layout_run(mut nodes1, bounds, metrics, mut scratch, mut stats1)
+	layout_run(mut nodes1, bounds, metrics, mut scratch, mut stats1, true)
 	assert(bloodbane.ltest_matches_oracle(nodes1, oracle))
 	assert(stats1.layout_passes == 1u64)
 	assert(stats1.nodes_measured == 5u64)
@@ -993,19 +1050,25 @@ priv fn bloodbane.ltest_matrix_tree(variant: u64) -> Vec<Node> {
 }
 
 test "differential matrix matches the oracle across style, structure and resize mutations" {
-	let bounds = rect_new(0.0f32, 0.0f32, 240.0f32, 120.0f32)
+	let base_bounds = rect_new(0.0f32, 0.0f32, 240.0f32, 120.0f32)
 	let metrics = bloodbane.ltest_default_metrics()
 	let scratch = bloodbane.ltest_new_scratch()
 	let old: Vec<Node> = []
 	let nodes0 = bloodbane.ltest_matrix_tree(0u64)
 	bloodbane.ltest_reconcile(old, mut nodes0)
-	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, bounds, metrics, mut scratch)
+	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, base_bounds, metrics, mut scratch)
 	let _ = stats0
-	// Build the scripted sequence so each frame compares with the previous arena.
+	// Build the scripted sequence so each frame compares with the previous arena
+	// and exercises root bounds changes alongside style and structure mutations.
 	let prev = nodes0
 	for frame in 1u64..10u64 {
 		let next = bloodbane.ltest_matrix_tree(frame)
 		bloodbane.ltest_reconcile(prev, mut next)
+		let bounds = match frame % 3u64 {
+			0u64 => rect_new(0.0f32, 0.0f32, 180.0f32, 90.0f32),
+			1u64 => base_bounds,
+			_ => rect_new(0.0f32, 0.0f32, 300.0f32, 160.0f32),
+		}
 		let stats = bloodbane.ltest_frame_diff(mut next, bounds, metrics, mut scratch)
 		let _ = stats
 		prev = next
@@ -1187,4 +1250,414 @@ test "builder frame root scope matches root identity helpers" {
 	let child_path = node_path_child(f.path, 0u64)
 	let tag_path = node_path_tag(f.path, 42u64)
 	assert(child_path != tag_path)
+}
+
+test "wrapped row intrinsic height stacks lines before following siblings" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..5u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(40.0f32, 20.0f32)))
+	}
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut nodes,
+		rect_new(0.0f32, 0.0f32, 100.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Three lines of 20 with two 5 gaps: intrinsic row height is 70.
+	assert(bloodbane.ltest_rect_is(nodes[row].rel_rect, 0.0f32, 0.0f32, 100.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 45.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 0.0f32, 25.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[3u64]].rel_rect, 45.0f32, 25.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[4u64]].rel_rect, 0.0f32, 50.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 70.0f32, 30.0f32, 10.0f32))
+}
+
+test "wrapped row intrinsic respects min and max main and cross constraints" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	// max_width shrinks the resolved main size to 60, forcing one item per line.
+	let narrow: Vec<Node> = []
+	narrow.push(node_root())
+	let nrow = bloodbane.ltest_add(mut narrow, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(80.0f32),
+		max_width: .Some(60.0f32),
+	}))
+	let nids: Vec<u64> = []
+	for _ in 0..5u64 {
+		nids.push(bloodbane.ltest_add(mut narrow, nrow, bloodbane.ltest_fixed(40.0f32, 20.0f32)))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut narrow,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(narrow[nrow].rel_rect, 0.0f32, 0.0f32, 60.0f32, 120.0f32))
+	assert(bloodbane.ltest_rect_is(narrow[nids[1u64]].rel_rect, 0.0f32, 25.0f32, 40.0f32, 20.0f32))
+
+	// min_width grows the resolved main size to 120, yielding lines of 2, 2, 1.
+	let wide: Vec<Node> = []
+	wide.push(node_root())
+	let wrow = bloodbane.ltest_add(mut wide, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(80.0f32),
+		min_width: .Some(120.0f32),
+	}))
+	let wids: Vec<u64> = []
+	for _ in 0..5u64 {
+		wids.push(bloodbane.ltest_add(mut wide, wrow, bloodbane.ltest_fixed(40.0f32, 20.0f32)))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut wide,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(wide[wrow].rel_rect, 0.0f32, 0.0f32, 120.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(wide[wids[2u64]].rel_rect, 0.0f32, 25.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(wide[wids[4u64]].rel_rect, 0.0f32, 50.0f32, 40.0f32, 20.0f32))
+
+	// max_height clamps the stacked cross size; min_height expands it.
+	let capped: Vec<Node> = []
+	capped.push(node_root())
+	let crow = bloodbane.ltest_add(mut capped, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		max_height: .Some(50.0f32),
+	}))
+	for _ in 0..5u64 {
+		let _ = bloodbane.ltest_add(mut capped, crow, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut capped,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(capped[crow].rel_rect, 0.0f32, 0.0f32, 100.0f32, 50.0f32))
+
+	let floored: Vec<Node> = []
+	floored.push(node_root())
+	let frow = bloodbane.ltest_add(mut floored, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		min_height: .Some(90.0f32),
+	}))
+	for _ in 0..5u64 {
+		let _ = bloodbane.ltest_add(mut floored, frow, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut floored,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(floored[frow].rel_rect, 0.0f32, 0.0f32, 100.0f32, 90.0f32))
+}
+
+test "wrapped row alignment centers items within lines and align_content within the box" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	let items: Vec<Node> = []
+	items.push(node_root())
+	let row = bloodbane.ltest_add(mut items, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Center,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let a = bloodbane.ltest_add(mut items, row, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let b = bloodbane.ltest_add(mut items, row, bloodbane.ltest_fixed(40.0f32, 10.0f32))
+	let c = bloodbane.ltest_add(mut items, row, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut items,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Line 1 cross is 20 (b centered at y=5); line 2 starts at 20 + gap 5 = 25.
+	assert(bloodbane.ltest_rect_is(items[row].rel_rect, 0.0f32, 0.0f32, 100.0f32, 45.0f32))
+	assert(bloodbane.ltest_rect_is(items[a].rel_rect, 0.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(items[b].rel_rect, 45.0f32, 5.0f32, 40.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(items[c].rel_rect, 0.0f32, 25.0f32, 40.0f32, 20.0f32))
+
+	let centered: Vec<Node> = []
+	centered.push(node_root())
+	let crow = bloodbane.ltest_add(mut centered, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Center,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let ca = bloodbane.ltest_add(mut centered, crow, bloodbane.ltest_fixed(60.0f32, 10.0f32))
+	let cb = bloodbane.ltest_add(mut centered, crow, bloodbane.ltest_fixed(60.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut centered,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Two 10-high lines plus one 5 gap total 25; centered in 100 starts at 37.5.
+	assert(bloodbane.ltest_rect_is(centered[ca].rel_rect, 0.0f32, 37.5f32, 60.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(centered[cb].rel_rect, 0.0f32, 52.5f32, 60.0f32, 10.0f32))
+}
+
+test "nested wrapping rows stack intrinsic cross sizes and offset siblings" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let outer = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let inner_ids: Vec<u64> = []
+	for _ in 0..5u64 {
+		inner_ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(40.0f32, 20.0f32)))
+	}
+	let tail_item = bloodbane.ltest_add(mut nodes, outer, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut nodes,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 300.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Inner wraps to 3 lines (70 high); outer stacks inner plus tail (70+5+20=95).
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 100.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner_ids[4u64]].rel_rect, 0.0f32, 50.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[tail_item].rel_rect, 0.0f32, 75.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 100.0f32, 95.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 95.0f32, 30.0f32, 10.0f32))
+}
+
+test "wrapped row resolves percent and stretched auto main sizes for intrinsic height" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	// Percent main resolves against the root content width: 50% of 200 = 100.
+	let pct: Vec<Node> = []
+	pct.push(node_root())
+	let prow = bloodbane.ltest_add(mut pct, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let pids: Vec<u64> = []
+	for _ in 0..5u64 {
+		pids.push(bloodbane.ltest_add(mut pct, prow, bloodbane.ltest_fixed(40.0f32, 20.0f32)))
+	}
+	let psib = bloodbane.ltest_add(mut pct, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut pct,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(pct[prow].rel_rect, 0.0f32, 0.0f32, 100.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(pct[pids[4u64]].rel_rect, 0.0f32, 50.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(pct[psib].rel_rect, 0.0f32, 70.0f32, 30.0f32, 10.0f32))
+	// Root resize re-resolves the percent main size without a full remeasure call:
+	// 50% of 400 = 200 wraps into lines of 4 and 1 (height 45).
+	let wide_bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 200.0f32)
+	let oracle_wide = layout_oracle(mut pct, wide_bounds, metrics)
+	let stats_wide = bloodbane.UiStats {}
+	let ran_wide = layout_run(mut pct, wide_bounds, metrics, mut scratch, mut stats_wide, false)
+	assert(ran_wide)
+	assert(bloodbane.ltest_matches_oracle(pct, oracle_wide))
+	assert(bloodbane.ltest_rect_is(pct[prow].rel_rect, 0.0f32, 0.0f32, 200.0f32, 45.0f32))
+	assert(bloodbane.ltest_rect_is(pct[psib].rel_rect, 0.0f32, 45.0f32, 30.0f32, 10.0f32))
+
+	// Auto main inside a stretched column resolves to the 200-wide parent; its
+	// 220 max-content width wraps into lines of 4 and 1 (height 45).
+	let auto_nodes: Vec<Node> = []
+	auto_nodes.push(node_root())
+	let arow = bloodbane.ltest_add(mut auto_nodes, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+	}))
+	let aids: Vec<u64> = []
+	for _ in 0..5u64 {
+		aids.push(bloodbane.ltest_add(mut auto_nodes, arow, bloodbane.ltest_fixed(40.0f32, 20.0f32)))
+	}
+	let asib = bloodbane.ltest_add(mut auto_nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut auto_nodes,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(auto_nodes[arow].rel_rect, 0.0f32, 0.0f32, 200.0f32, 45.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[aids[3u64]].rel_rect, 135.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[aids[4u64]].rel_rect, 0.0f32, 25.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[asib].rel_rect, 0.0f32, 45.0f32, 30.0f32, 10.0f32))
+	// Resizing the parent to 240 stretches the auto main to 240, so all five
+	// 40-wide children fit on one 20-high line.
+	let wider_bounds = rect_new(0.0f32, 0.0f32, 240.0f32, 200.0f32)
+	let oracle_wider = layout_oracle(mut auto_nodes, wider_bounds, metrics)
+	let stats_wider = bloodbane.UiStats {}
+	let ran_wider = layout_run(mut auto_nodes, wider_bounds, metrics, mut scratch, mut stats_wider, false)
+	assert(ran_wider)
+	assert(bloodbane.ltest_matches_oracle(auto_nodes, oracle_wider))
+	assert(bloodbane.ltest_rect_is(auto_nodes[arow].rel_rect, 0.0f32, 0.0f32, 240.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[asib].rel_rect, 0.0f32, 20.0f32, 30.0f32, 10.0f32))
+}
+
+priv fn bloodbane.ltest_empty_label_tree(text: str) -> Vec<Node> {
+	let theme = bloodbane.Theme {}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let _ = bloodbane.ltest_add(mut nodes, 0u64, node_label(text, bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let _ = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 5.0f32))
+	nodes
+}
+
+test "empty auto label keeps line height across text transitions" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 100.0f32, 50.0f32)
+	let nodes = bloodbane.ltest_empty_label_tree("")
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[1u64].rel_rect, 0.0f32, 0.0f32, 0.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[2u64].rel_rect, 0.0f32, 10.0f32, 30.0f32, 5.0f32))
+
+	let with_text = bloodbane.ltest_empty_label_tree("Hi")
+	let old0 = nodes
+	bloodbane.ltest_reconcile(old0, mut with_text)
+	let oracle1 = layout_oracle(mut with_text, bounds, metrics)
+	let stats1 = bloodbane.UiStats {}
+	let _ = layout_run(mut with_text, bounds, metrics, mut scratch, mut stats1, true)
+	assert(bloodbane.ltest_matches_oracle(with_text, oracle1))
+	assert(stats1.layout_passes == 1u64)
+	assert(bloodbane.ltest_rect_is(with_text[1u64].rel_rect, 0.0f32, 0.0f32, 20.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(with_text[2u64].rel_rect, 0.0f32, 10.0f32, 30.0f32, 5.0f32))
+
+	let back_empty = bloodbane.ltest_empty_label_tree("")
+	let old1 = with_text
+	bloodbane.ltest_reconcile(old1, mut back_empty)
+	let oracle2 = layout_oracle(mut back_empty, bounds, metrics)
+	let stats2 = bloodbane.UiStats {}
+	let _ = layout_run(mut back_empty, bounds, metrics, mut scratch, mut stats2, true)
+	assert(bloodbane.ltest_matches_oracle(back_empty, oracle2))
+	assert(stats2.layout_passes == 1u64)
+	assert(bloodbane.ltest_rect_is(back_empty[1u64].rel_rect, 0.0f32, 0.0f32, 0.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(back_empty[2u64].rel_rect, 0.0f32, 10.0f32, 30.0f32, 5.0f32))
+}
+
+test "metrics epoch invalidates empty auto labels" {
+	let theme = bloodbane.Theme {}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let _lab = bloodbane.ltest_add(mut nodes, 0u64, node_label("", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let _fld = bloodbane.ltest_add(mut nodes, 0u64, node_field("", "", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(80.0f32),
+		height: bloodbane.Dimension.Auto,
+	}, theme))
+	let _btn = bloodbane.ltest_add(mut nodes, 0u64, node_button("", bloodbane.ButtonOpts {
+		width: bloodbane.Dimension.Fixed(80.0f32),
+		height: bloodbane.Dimension.Auto,
+	}, theme))
+	let bounds = rect_new(0.0f32, 0.0f32, 100.0f32, 80.0f32)
+	let scratch = bloodbane.ltest_new_scratch()
+	let m0 = bloodbane.LayoutOffsetMetrics { offset: 5.0f32 }
+	let stats0 = bloodbane.UiStats {}
+	let _ = layout_run(mut nodes, bounds, m0, mut scratch, mut stats0, true)
+	assert(bloodbane.ltest_rect_is(nodes[1u64].rel_rect, 0.0f32, 0.0f32, 0.0f32, 10.0f32))
+	let m1 = bloodbane.LayoutOffsetMetrics { offset: 8.0f32 }
+	let marked = layout_invalidate_metrics(mut nodes)
+	assert(marked)
+	assert(nodes[1u64].self_dirty)
+	assert(nodes[2u64].self_dirty)
+	assert(nodes[3u64].self_dirty)
+	let oracle = layout_oracle(mut nodes, bounds, m1)
+	let stats1 = bloodbane.UiStats {}
+	let _ = layout_run(mut nodes, bounds, m1, mut scratch, mut stats1, true)
+	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
+	assert(stats1.layout_passes == 1u64)
+	assert(stats1.nodes_measured == 4u64)
+	assert(stats1.text_measures == 0u64)
+	assert(bloodbane.ltest_rect_is(nodes[1u64].rel_rect, 0.0f32, 0.0f32, 0.0f32, 16.0f32))
+}
+
+test "layout_run skips traversal on clean hint false and runs on dirty or resize" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let _label = bloodbane.ltest_add(mut nodes, panel, node_label("Hello", bloodbane.LabelOpts {}, bloodbane.Theme {}))
+	let bounds0 = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let stats0 = bloodbane.UiStats {}
+	let ran0 = layout_run(mut nodes, bounds0, metrics, mut scratch, mut stats0, true)
+	assert(ran0)
+	assert(stats0.layout_passes == 1u64)
+	// Clean hint false returns immediately with no counters.
+	let stats1 = bloodbane.UiStats {}
+	let ran1 = layout_run(mut nodes, bounds0, metrics, mut scratch, mut stats1, false)
+	assert(!ran1)
+	assert(stats1.layout_passes == 0u64)
+	assert(stats1.nodes_measured == 0u64)
+	assert(stats1.nodes_arranged == 0u64)
+	// A true hint traverses the clean tree but does no layout work.
+	let stats2 = bloodbane.UiStats {}
+	let ran2 = layout_run(mut nodes, bounds0, metrics, mut scratch, mut stats2, true)
+	assert(ran2)
+	assert(stats2.layout_passes == 0u64)
+	assert(stats2.nodes_measured == 0u64)
+	assert(stats2.nodes_arranged == 0u64)
+	// Root bounds change alone still rearranges even with a false hint.
+	let bounds1 = rect_new(0.0f32, 0.0f32, 300.0f32, 120.0f32)
+	let stats3 = bloodbane.UiStats {}
+	let ran3 = layout_run(mut nodes, bounds1, metrics, mut scratch, mut stats3, false)
+	assert(ran3)
+	assert(stats3.layout_passes == 1u64)
+	assert(stats3.nodes_measured == 0u64)
+	assert(stats3.nodes_arranged == 3u64)
 }

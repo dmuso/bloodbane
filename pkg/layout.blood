@@ -154,6 +154,106 @@ priv fn intrinsic_dimension(dim: bloodbane.Dimension, fallback: f32) -> f32 {
 	}
 }
 
+priv fn axis_padding(style: FlexStyle, width_axis: bool) -> f32 {
+	if width_axis {
+		nonneg(style.padding.left) + nonneg(style.padding.right)
+	} else {
+		nonneg(style.padding.top) + nonneg(style.padding.bottom)
+	}
+}
+
+priv fn axis_margin(style: FlexStyle, width_axis: bool) -> f32 {
+	if width_axis {
+		nonneg(style.margin.left) + nonneg(style.margin.right)
+	} else {
+		nonneg(style.margin.top) + nonneg(style.margin.bottom)
+	}
+}
+
+/// Resolves a node's definite content-box size along one axis from its own
+/// style and ancestor chain plus root `bounds`. Returns `.None` when the axis is
+/// content-sized and not stretched by a parent, so callers fall back to
+/// intrinsic max-content sizing. Used to size wrapping containers before line
+/// breaking so their intrinsic cross size matches arrangement.
+priv fn definite_inner_axis(
+	nodes: Vec<Node>,
+	idx: u64,
+	width_axis: bool,
+	bounds: Rect,
+) -> Option<f32> {
+	if idx >= nodes.len() {
+		return .None
+	}
+	if idx == 0u64 {
+		let root_style = flex_style_copy(nodes[0u64].style)
+		let outer = if width_axis { nonneg(bounds.w) } else { nonneg(bounds.h) }
+		return .Some(nonneg(outer - axis_padding(root_style, width_axis)))
+	}
+	let style = flex_style_copy(nodes[idx].style)
+	let dim = if width_axis { style.width } else { style.height }
+	let min_v = main_min(style, width_axis)
+	let max_v = main_max(style, width_axis)
+	let pad = axis_padding(style, width_axis)
+	let parent = nodes[idx].parent
+	match dim {
+		bloodbane.Dimension.Fixed(v) => {
+			let outer = clamp_box(v, min_v, max_v)
+			.Some(nonneg(outer - pad))
+		},
+		bloodbane.Dimension.Percent(p) => {
+			if parent == NODE_NONE {
+				return .None
+			}
+			match definite_inner_axis(nodes, parent, width_axis, bounds) {
+				.Some(parent_inner) => {
+					let outer = clamp_box(nonneg(parent_inner * p / 100.0f32), min_v, max_v)
+					.Some(nonneg(outer - pad))
+				},
+				.None => .None,
+			}
+		},
+		bloodbane.Dimension.Auto => {
+			if parent == NODE_NONE {
+				return .None
+			}
+			let parent_style = flex_style_copy(nodes[parent].style)
+			let cross_axis = (parent_style.direction == FlowDirection.Column && width_axis)
+				|| (parent_style.direction == FlowDirection.Row && !width_axis)
+			if !cross_axis {
+				return .None
+			}
+			let align = match style.align_self {
+				.Some(a) => a,
+				.None => parent_style.align,
+			}
+			if align != bloodbane.Align.Stretch {
+				return .None
+			}
+			match definite_inner_axis(nodes, parent, width_axis, bounds) {
+				.Some(parent_inner) => {
+					let avail = nonneg(parent_inner - axis_margin(style, width_axis))
+					let outer = clamp_box(avail, min_v, max_v)
+					.Some(nonneg(outer - pad))
+				},
+				.None => .None,
+			}
+		},
+	}
+}
+
+/// True when a wrapping container's resolved main size depends on its parent
+/// or root bounds (Auto or Percent main), so ancestor changes must remeasure it.
+priv fn node_wrap_main_context(style: FlexStyle) -> bool {
+	if style.wrap != bloodbane.Wrap.Wrap {
+		return false
+	}
+	let main_dim = if style.direction == FlowDirection.Row { style.width } else { style.height }
+	match main_dim {
+		bloodbane.Dimension.Fixed(_) => false,
+		_ => true,
+	}
+}
+
 priv fn text_line_height<M: ?Discard + bloodbane.TextLayout>(metrics: M, size: f32) -> f32 {
 	if !(size > 0.0f32) || !size.is_finite() {
 		return 0.0f32
@@ -178,18 +278,23 @@ priv fn text_width_counted<M: ?Discard + bloodbane.TextLayout>(
 /// Computes one node's intrinsic border-box size from its sanitized style and
 /// the already-measured intrinsic sizes of its children.
 ///
-/// Labels use text width and `2*center_offset`. Buttons and toggles use text
+/// Labels use text width and `2*center_offset` even when text is empty (so an
+/// empty auto-sized label keeps line height). Buttons and toggles use text
 /// width plus `2*pad_x` horizontally and `max(line_height, 24)` vertically.
 /// Fields use `max(width(value), width(placeholder)) + 2*pad_x` and
 /// `max(line_height, 24)`. Progress bars have zero intrinsic size. Containers
 /// recursively sum child intrinsic sizes with basis, min/max, margins, padding
-/// and gap. Text is only measured when width or height is auto; fixed-both
-/// widgets keep empty measure inputs.
+/// and gap; wrapping containers break children into lines using their resolved
+/// definite main size and sum line cross maxima plus line gaps. Text is only
+/// measured when width or height is auto; fixed-both widgets keep empty measure
+/// inputs. Wrapped containers whose main size is resolved by flex grow/shrink
+/// after measurement are not re-measured in the same pass.
 priv fn intrinsic_box<M: ?Discard + bloodbane.TextLayout>(
 	nodes: Vec<Node>,
 	idx: u64,
 	metrics: M,
 	mut stats: bloodbane.UiStats,
+	bounds: Rect,
 ) -> (f32, f32) {
 	let style = flex_style_copy(nodes[idx].style)
 	let row = style.direction == FlowDirection.Row
@@ -230,7 +335,75 @@ priv fn intrinsic_box<M: ?Discard + bloodbane.TextLayout>(
 				if count > 1u64 {
 					main_sum += gap * (count - 1u64).to_f32()
 				}
-				if row {
+				let wrap = style.wrap == bloodbane.Wrap.Wrap
+				if wrap {
+					let padding_main = axis_padding(style, row)
+					let inner_main = match definite_inner_axis(nodes, idx, row, bounds) {
+						.Some(v) => v,
+						.None => {
+							let candidate = nonneg(main_sum + padding_main)
+							let resolved = clamp_box(candidate, main_min(style, row), main_max(style, row))
+							nonneg(resolved - padding_main)
+						},
+					}
+					let total_cross = 0.0f32
+					let line_count = 0u64
+					let line_used = 0.0f32
+					let line_cross = 0.0f32
+					let line_child = nodes[idx].first_child
+					while line_child != NODE_NONE {
+						let c_style = flex_style_copy(nodes[line_child].style)
+						let c_ibw = nodes[line_child].intrinsic_w
+						let c_ibh = nodes[line_child].intrinsic_h
+						let c_intrinsic_main = if row { c_ibw } else { c_ibh }
+						let c_intrinsic_cross = if row { c_ibh } else { c_ibw }
+						let c_main_dim = if row { c_style.width } else { c_style.height }
+						let c_base_raw = match c_style.basis {
+							bloodbane.Dimension.Auto => resolve_dimension(c_main_dim, inner_main, c_intrinsic_main),
+							bloodbane.Dimension.Fixed(v) => nonneg(v),
+							bloodbane.Dimension.Percent(p) => nonneg(inner_main * p / 100.0f32),
+						}
+						let c_base_main = clamp_box(c_base_raw, main_min(c_style, row), main_max(c_style, row))
+						let c_cross_dim = if row { c_style.height } else { c_style.width }
+						let c_cross_raw = match c_cross_dim {
+							bloodbane.Dimension.Percent(_) => c_intrinsic_cross,
+							_ => resolve_dimension(c_cross_dim, 0.0f32, c_intrinsic_cross),
+						}
+						let c_cross_val = clamp_box(c_cross_raw, cross_min(c_style, row), cross_max(c_style, row))
+						let margin = c_style.margin
+						let (mms, mme, mcs, mce) = if row {
+							(margin.left, margin.right, margin.top, margin.bottom)
+						} else {
+							(margin.top, margin.bottom, margin.left, margin.right)
+						}
+						let outside_main = c_base_main + mms + mme
+						let outside_cross = c_cross_val + mcs + mce
+						if line_count == 0u64 {
+							line_count = 1u64
+							line_used = outside_main
+							line_cross = outside_cross
+						} else if line_used + gap + outside_main > inner_main + 0.0001f32 {
+							total_cross += line_cross + gap
+							line_count += 1u64
+							line_used = outside_main
+							line_cross = outside_cross
+						} else {
+							line_used += gap + outside_main
+							if outside_cross > line_cross { line_cross = outside_cross }
+						}
+						line_child = nodes[line_child].next_sibling
+					}
+					if line_count > 0u64 {
+						total_cross += line_cross
+					}
+					if row {
+						content_w = main_sum
+						content_h = total_cross
+					} else {
+						content_w = total_cross
+						content_h = main_sum
+					}
+				} else if row {
 					content_w = main_sum
 					content_h = cross_max_v
 				} else {
@@ -239,25 +412,35 @@ priv fn intrinsic_box<M: ?Discard + bloodbane.TextLayout>(
 				}
 			}
 		},
-		NodeKind.Label { .. } => {
-			if !nodes[idx].measure_a.is_empty() && nodes[idx].measure_size > 0.0f32 && nodes[idx].measure_size.is_finite() {
-				content_w = text_width_counted(metrics, nodes[idx].measure_a, nodes[idx].measure_size, mut stats)
-				content_h = text_line_height(metrics, nodes[idx].measure_size)
+		NodeKind.Label { text, size, .. } => {
+			if node_auto_dims(style) && size > 0.0f32 && size.is_finite() {
+				content_w = text_width_counted(metrics, text, size, mut stats)
+				content_h = text_line_height(metrics, size)
 			}
 		},
-		NodeKind.Button { pad_x, .. } | NodeKind.Toggle { pad_x, .. } => {
-			let text_w = text_width_counted(metrics, nodes[idx].measure_a, nodes[idx].measure_size, mut stats)
-			let line_h = text_line_height(metrics, nodes[idx].measure_size)
-			content_w = nonneg(text_w + pad_x * 2.0f32)
-			content_h = std.f32.max(nonneg(line_h), 24.0f32)
+		NodeKind.Button { label, pad_x, font_size, .. } | NodeKind.Toggle { label, pad_x, font_size, .. } => {
+			if node_auto_dims(style) {
+				let text_w = text_width_counted(metrics, label, font_size, mut stats)
+				let line_h = text_line_height(metrics, font_size)
+				content_w = nonneg(text_w + pad_x * 2.0f32)
+				content_h = std.f32.max(nonneg(line_h), 24.0f32)
+			} else {
+				content_w = nonneg(pad_x * 2.0f32)
+				content_h = 24.0f32
+			}
 		},
-		NodeKind.Field { pad_x, .. } => {
-			let value_w = text_width_counted(metrics, nodes[idx].measure_a, nodes[idx].measure_size, mut stats)
-			let placeholder_w = text_width_counted(metrics, nodes[idx].measure_b, nodes[idx].measure_size, mut stats)
-			let widest = std.f32.max(value_w, placeholder_w)
-			let line_h = text_line_height(metrics, nodes[idx].measure_size)
-			content_w = nonneg(widest + pad_x * 2.0f32)
-			content_h = std.f32.max(nonneg(line_h), 24.0f32)
+		NodeKind.Field { value, placeholder, pad_x, font_size, .. } => {
+			if node_auto_dims(style) {
+				let value_w = text_width_counted(metrics, value, font_size, mut stats)
+				let placeholder_w = text_width_counted(metrics, placeholder, font_size, mut stats)
+				let widest = std.f32.max(value_w, placeholder_w)
+				let line_h = text_line_height(metrics, font_size)
+				content_w = nonneg(widest + pad_x * 2.0f32)
+				content_h = std.f32.max(nonneg(line_h), 24.0f32)
+			} else {
+				content_w = nonneg(pad_x * 2.0f32)
+				content_h = 24.0f32
+			}
 		},
 		NodeKind.Progress { .. } => {},
 	}

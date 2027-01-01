@@ -52,7 +52,9 @@ dependency, plus the named adapter package for your engine (for example
 
 All UI is declared in a `view` function that takes the current app state and
 a `bloodbane.Ui<M>` builder, and all state changes flow back through messages
-handled by an `update` function. A minimal app:
+handled by an `update` function. The state parameter is named `game` (not
+`app`) so it does not shadow the `app` namespace and make `app.Msg` resolve as
+a field on the state. A minimal app:
 
 ```blood
 namespace app
@@ -68,10 +70,10 @@ struct app.App {
 	status: str = "Ready."
 }
 
-fn app.view(app: app.App, mut ui: bloodbane.Ui<app.Msg>) {
+fn app.view(game: app.App, mut ui: bloodbane.Ui<app.Msg>) {
 	ui.column(gap: 12.0f32, padding: bloodbane.Insets.all(24.0f32)) { mut ui =>
 		ui.label("Example", size: 22.0f32)
-		ui.field("(empty)", app.name) { move ev => app.Msg.NameEdited(ev.text.clone()) }
+		ui.field("(empty)", game.name) { move ev => app.Msg.NameEdited(ev.text.clone()) }
 		ui.row(gap: 8.0f32) { mut ui =>
 			ui.button("Cancel", app.Msg.Cancel)
 			ui.button("Save", app.Msg.Save)
@@ -79,18 +81,18 @@ fn app.view(app: app.App, mut ui: bloodbane.Ui<app.Msg>) {
 	}
 }
 
-fn app.update(mut app: app.App, move msg: app.Msg) {
+fn app.update(mut game: app.App, move msg: app.Msg) {
 	match msg {
 		app.Msg.Save => {
-			app.status = "Saved"
+			game.status = "Saved"
 		},
 		app.Msg.Cancel => {
-			app.name = ""
-			app.status = "Cancelled"
+			game.name = ""
+			game.status = "Cancelled"
 		},
 		app.Msg.NameEdited(text) => {
-			app.name = text
-			app.status = "Editing"
+			game.name = text
+			game.status = "Editing"
 		},
 	}
 }
@@ -102,10 +104,10 @@ advance and paint it each frame:
 ```blood
 let theme = bloodbane.Theme.dark()
 let ui: bloodbane.Ui<app.Msg> = bloodbane.Ui.new(theme, 640.0f32, 360.0f32)
-let app = app.App {}
+let game = app.App {}
 
 // Each frame, from the engine's update/step phase:
-ui.advance(input, metrics, mut app, app.view, app.update)
+ui.advance(input, metrics, mut game, app.view, app.update)
 
 // Later in the frame, from the engine's draw phase:
 let painter = bloodbane_bloody.painter(draw, font)
@@ -117,9 +119,14 @@ let stats = ui.stats()
 ```
 
 `Ui<M>` is created with `let` (not `let mut`); the lifecycle methods are
-`bloodbane.Ui.new(theme, width, height)`, `ui.advance(input, metrics, mut app, view, update)`,
+`bloodbane.Ui.new(theme, width, height)`, `ui.advance(input, metrics, mut game, view, update)`,
 `ui.paint(mut painter)`, `ui.resize(width, height)` and `ui.stats()`.
-`demos/shared/demo.blood` contains a complete screen using every component.
+`advance` uses the metrics passed there for layout and for preparing cached
+paint fitting and caret/selection geometry; `paint` draws from those caches and
+still reads the painter's `text_center_offset`. Keep the `advance` metrics and
+the painter's metrics consistent, and bump `UiInput.metrics_epoch` when fonts
+or scale change. `demos/shared/demo.blood` contains a complete screen using
+every component.
 
 ### How a frame works
 
@@ -140,6 +147,13 @@ let stats = ui.stats()
   counters and other visuals derived from app state updated by `update` appear
   on the next frame, and field focus/caret/selection snapshots reported via
   `FieldEvent` lag one frame (see [Fields and `FieldEvent`](#fields-and-fieldevent)).
+- **Paint draws from caches prepared in `advance`.** After the view pass and
+  layout, `advance` prepares per-node truncated display text and field
+  caret/selection geometry using the metrics passed there. `ui.paint` is
+  read-only: it walks the retained tree, draws cached fit strings and cached
+  caret/selection geometry, and still reads the painter's `text_center_offset`
+  for button and field vertical centring. It performs no layout, text fitting,
+  cloning, truncation or `text_width`/caret remeasurement.
 - **No state, keys or rectangles for ordinary widgets.** Identity is the
   widget's structural position in the view (parent path plus ordinal), and
   Bloodbane retains interaction and layout state across rebuilds.
@@ -148,9 +162,13 @@ let stats = ui.stats()
   (focus, caret, selection, pressed state, layout cache) follows the tag rather
   than the position. Tag scopes emit no layout node: the tag consumes one
   identity ordinal in its parent and its children remain layout children of
-  that parent. String keys are hashed with FNV-1a internally. Duplicate tags are
-  deterministic and match the first unmatched old sibling with that path; keep
-  tags unique for stable identity.
+  that parent. String keys are hashed with FNV-1a internally. Reconciliation
+  matches old children through a per-parent sibling cursor, so static-order
+  builds stay O(1) per child; when a positional or tagged reorder breaks the
+  cursor, a lazily built sorted per-parent index resolves that parent's matches
+  in O(N log N) with O(log N) lookups and per-path group cursors. Duplicate
+  tags remain deterministic and match the first unmatched old sibling with that
+  path; keep tags unique for stable identity.
 
 ## API reference
 
@@ -228,7 +246,8 @@ size. Containers support row/column flow, wrapping, `gap`, `padding`, `margin`,
 
 Intrinsic sizes while a dimension is `Auto`:
 
-- **Label** — measured text width and line height (`text_center_offset * 2`).
+- **Label** — measured text width and line height (`text_center_offset * 2`);
+  an empty auto-sized label keeps line height with zero width.
 - **Button / toggle** — label width plus `2 * theme.field_pad_x`, height at
   least `24.0` or the line height.
 - **Field** — widest of value and placeholder plus `2 * theme.field_pad_x`,
@@ -236,30 +255,49 @@ Intrinsic sizes while a dimension is `Auto`:
 - **Progress bar** — no intrinsic size (measures zero); give it a fixed
   `width`/`height` in its options or size it through its container.
 
+Wrapping containers (`wrap: .Wrap`) compute intrinsic cross size by breaking
+children into lines against the container's resolved main size — fixed, percent
+of the parent's inner size, or auto stretched to the parent's cross size (with
+no definite main size, the sum of child main sizes) — and summing each line's
+cross maximum plus line gaps. Child main sizes are resolved from fixed,
+percent, auto and basis rules. Limitation: a wrapping container whose main size
+is changed by flex `grow`/`shrink` redistribution is not remeasured into its
+intrinsic cross size in the same pass, so its intrinsic cross size reflects the
+pre-redistribution main size until a later measure (for example the next dirty
+frame or a resize).
+
 A widget whose width and height are both fixed ignores its text for layout:
 changing a fixed-size field's value or a fixed-size button's label keeps the
-rect and performs no layout work. Fixed dimension inputs also sanitize
-negative/NaN values to finite geometry.
+rect and performs no layout work. Fixed-size widgets still refresh cached paint
+fitting when their text or font size changes or `metrics_epoch` is bumped,
+without running layout. Fixed dimension inputs also sanitize negative/NaN
+values to finite geometry.
 
 ### `UiInput`
 
-`bloodbane.UiInput` is the per-frame input value passed to `ui.advance`;
-`bloodbane.UiInput.empty()` returns a neutral value. Pointer coordinates are
-logical units in the `Ui` bounds (origin top-left).
+`bloodbane.UiInput` is the per-frame input value passed to `ui.advance`.
+Pointer coordinates are logical units in the `Ui` bounds (origin top-left).
+`bloodbane.UiInput.empty()` returns the all-default value: no keys, text,
+buttons or `dt`, with pointer coordinates `(0, 0)`. The pointer at `(0, 0)` is
+still hit-tested for hover, so an empty input can hover a control at the
+origin; callers that want idle frames without hover should pass the real
+pointer position or park `pointer_x`/`pointer_y` off-screen (beyond the root
+bounds, or non-finite, which hits nothing) instead of relying on `empty()`
+alone.
 
 | Field | Meaning |
 | --- | --- |
-| `pointer_x`, `pointer_y: f32` | Pointer position; non-finite positions hit nothing. |
+| `pointer_x`, `pointer_y: f32` | Pointer position; non-finite positions hit nothing. Hit testing is cached when the pointer and retained geometry are unchanged. |
 | `pointer_down: bool` | Pointer button currently held. |
 | `pointer_pressed: bool` | Edge event for the frame the press began. |
 | `pointer_released: bool` | Edge event for the frame the release occurred. |
 | `dt: f32` | Elapsed seconds driving hover/press animations and caret blink; non-finite or non-positive values are ignored (caret dt clamps to `1.0`). App animations are stepped by the caller. |
-| `typed: str` | Characters typed this frame, applied in order to the focused field. |
-| `backspace: u32` | Deletion count applied after `typed`. |
+| `typed: str` | Characters typed or pasted this frame, applied in codepoint order to the focused field in one batched visit. |
+| `backspace: u32` | Deletion count applied after `typed` in the same batched edit. |
 | `enter`, `space: bool` | Edge events that activate a focused, enabled button or toggle once per frame. |
 | `tab`, `backtab: bool` | Edge events that move focus to the next/previous enabled focusable widget in pre-order, wrapping at the ends. |
 | `escape: bool` | Edge event that clears focus. |
-| `metrics_epoch: u64` | Changing it invalidates metric-dependent layout (text intrinsics); bump it when fonts, scale or text metrics change. |
+| `metrics_epoch: u64` | Changing it invalidates metric-dependent layout (text intrinsics) and cached paint fitting (truncation, caret and selection geometry); bump it when fonts, scale or text metrics change. Keep the metrics passed to `advance` and the painter metrics consistent. |
 
 All boolean key flags are edge events for one frame: set them `true` only on
 the frame the transition happens. Pointer clicks activate buttons on release
@@ -288,11 +326,14 @@ change, including blur), with the current snapshot before this frame's text
 edits; then, if text changed this frame, once with the edited text and caret.
 Each invocation returns one message pushed in FIFO order.
 
-- **Text edits are same frame.** Typing replaces the selection or inserts at
-  the caret and respects `max_len` in codepoints; `backspace` deletes the
-  selection or the preceding codepoint; both reset the caret blink and
-  collapse selection. Unfocused or disabled fields ignore `typed` and
-  `backspace`.
+- **Text edits are same frame and batched.** All `typed` codepoints (including
+  pasted or multibyte text) are applied in order, then `backspace` deletions,
+  against one loaded value in a single visit; the result is encoded once and a
+  visit emits at most one edited-text `FieldEvent`, only if the value changed.
+  Accepted edits collapse the selection and reset the caret blink. Insertions
+  rejected by `max_len` are a no-op: no event is emitted and the text,
+  selection, caret, anchor, blink phase and dragging state stay unchanged.
+  Unfocused or disabled fields ignore `typed` and `backspace`.
 - **Selection/caret/focus snapshots lag one frame.** Click/drag/focus/blur
   state changes are scheduled after the view pass and reported on the next
   frame's visit. Pointer click places the caret; dragging selects either
@@ -302,22 +343,34 @@ Each invocation returns one message pushed in FIFO order.
   `update` ignores or rejects `ev.text`, the next frame's `view` passes the old
   value back and the field reverts.
 - **Caret and selection visuals.** The caret blinks with a 0.53 s half-period
-  driven by `UiInput.dt` (reset on focus, click and edits; solid while
+  driven by `UiInput.dt` (reset on focus, click and accepted edits; solid while
   dragging). Selection uses `theme.selection`; focused fields use the accent
-  fill.
+  fill. Horizontal text fitting, caret x and selection x geometry are cached
+  during `advance` and painted read-only.
 
 ### `UiStats`
 
-`ui.stats()` returns `bloodbane.UiStats` counters recorded by the last
-`advance` (reset at the start of each `advance`; paint does not change them):
+`ui.stats()` returns `bloodbane.UiStats` (`Copy`, `Eq`, `Show`) counters
+recorded by the last `advance`, reset at the start of each `advance`; paint
+does not change them. `nodes`, `nodes_reused`, `nodes_created`,
+`layout_passes`, `nodes_measured`, `nodes_arranged` and `text_measures` are
+`u64`; `hit_visits` and `messages` are `u32` per-frame counts:
 
 - `nodes` — nodes built this frame; `nodes_reused` and `nodes_created`
   partition them across reconciliation.
-- `layout_passes` — `0` or `1`: whether layout ran at all.
+- `layout_passes` — `0` or `1`: whether arrangement ran. A clean frame skips
+  the layout traversal entirely, so `layout_passes`, `nodes_measured`,
+  `nodes_arranged` and `text_measures` all stay `0`.
 - `nodes_measured`, `nodes_arranged` — nodes whose intrinsic size or
   parent-relative rect was recomputed.
-- `text_measures` — `TextLayout.text_width` calls made during layout.
-- `hit_visits` — interactive nodes tested in the pre-view hit test.
+- `text_measures` — `TextLayout.text_width` calls made during layout;
+  paint-fitting cache preparation measurements are not counted.
+- `hit_visits` — interactive nodes visited by the pre-view hit walk; `0` on
+  the first frame (no retained tree yet), when the retained tree has no
+  controls, or when the walk is skipped because the pointer position and
+  retained geometry are unchanged and the cached hit target is reused. Moving
+  the pointer or a press/release edge re-walks immediately; a layout run
+  invalidates the cache so the next advance re-walks.
 - `messages` — messages emitted this frame.
 
 ### Theme, Colour, Animation, Painter and TextLayout
@@ -340,26 +393,41 @@ lifetime; build a new `Ui` to change the theme.
 - **`Painter`** — engine drawing surface: `rect(mut p, x, y, w, h, radius, color)`
   and `text(mut p, x, y, size, text, color)`, where `text` is left-aligned with
   `(x, y)` at the top-left of the line box. All values are logical units.
+  `Ui.paint` draws pre-fitted text and cached caret/selection geometry; it
+  never clones, truncates or measures text, but still calls
+  `painter.text_center_offset` for button and field vertical centring.
 - **`TextLayout`** — font metrics: `text_width(p, text, size)` and
-  `text_center_offset(p, size)`. Bloodbane owns alignment, truncation, caret
-  x/index, selection hit-testing and widget label centring on top of these
-  primitives; the default `caret_x`, `caret_index_at` and `truncate` methods
-  should not be overridden by adapters.
+  `text_center_offset(p, size)`. `text_width`, `caret_x`, `caret_index_at` and
+  `truncate` are used during `advance` for layout and paint-cache preparation;
+  `Ui.paint` reads `text_center_offset` from the painter at draw time.
+  Bloodbane owns alignment, truncation, caret x/index, selection hit-testing
+  and widget label centring on top of these primitives; the default `caret_x`,
+  `caret_index_at` and `truncate` methods should not be overridden by adapters.
+  Keep the metrics passed to `advance` and the painter's metrics consistent,
+  and bump `metrics_epoch` when fonts, scale or metrics change.
 
 ## Performance and incremental layout
 
 Bloodbane is designed for per-frame view declaration with retained state and
 dirty-only layout:
 
-- **Retained interaction state and recycled arenas.** `Ui<M>` retains the last
-  painted node tree, reconciled by identity path on each rebuild. Node arenas,
-  builder frame stack, match scratch, message queue, layout scratch and field
-  edit scratch keep their capacity across frames. No closures or messages are
-  stored on nodes: button/field handlers are invoked during the visit while
-  their arguments are live.
+- **Retained interaction state, strings and recycled arenas.** `Ui<M>`
+  retains the last painted node tree, reconciled by identity path on each
+  rebuild. Payload text is moved from matched old nodes when unchanged,
+  truncated display strings and paint caches are retained, and node arenas,
+  builder frame stack, match scratch and lazy reorder index, message queue,
+  layout scratch, field edit scratch and paint-fit cache storage keep their
+  capacity across frames. No closures or messages are stored on nodes:
+  button/field handlers are invoked during the visit while their arguments are
+  live.
 - **View and paint still walk the tree.** `view` still declares nodes each
   frame, and `ui.paint` still walks the retained tree and draws every widget
-  pre-order. What is skipped is layout work when layout inputs did not change.
+  pre-order. What is skipped is layout work when layout inputs did not change;
+  layout is dirty-driven, so a clean frame skips the layout traversal entirely
+  (`layout_passes == 0`) and a small change touches only the affected path and
+  its ancestors. `ui.paint` performs no layout, fitting, cloning, truncation,
+  `text_width` or caret remeasurement: it draws cached fit strings and cached
+  field caret/selection geometry.
 - **Incremental, dirty-only layout.** A node is dirtied when it is new, its
   layout style changes, its measured text/size inputs change, or its children
   count, order or ordinals change (including tagged reorder). Measurement runs
@@ -367,24 +435,62 @@ dirty-only layout:
   Hover/press animation, caret blink, colour-only changes, identical rebuilds
   and fixed-size text edits (field value, button label) perform zero layout:
   `layout_passes`, `nodes_measured`, `nodes_arranged` and `text_measures` stay
-  `0`. A root resize marks the root for arrangement without remeasuring text.
+  `0`. A root resize marks the root for arrangement without remeasuring text,
+  and marks wrapping containers with `Auto` or `Percent` main sizes
+  measure-dirty so their intrinsic cross size is refreshed.
 - **Cached intrinsic measurements.** Each node caches its measured intrinsic
   size (`intrinsic_w`/`intrinsic_h`); clean text nodes are not remeasured and
-  incur no `text_width` calls during layout. Fixed-size widgets ignore their
-  text for layout, so their intrinsic cache cannot go stale on text edits.
-- **Parent-relative cached rects.** Nodes store only parent-relative rects;
-  hit testing and paint accumulate origins down the tree. No absolute rects are
-  stored.
-- **`metrics_epoch` invalidation.** When `UiInput.metrics_epoch` changes,
-  metric-dependent nodes (auto-sized labels, buttons/toggles and fields) are
-  invalidated and remeasured on the next layout.
-- **Zero steady-state heap allocation in the frame path.** With a warmed-up
-  UI and unchanged layout inputs, the Bloodbane frame path adds no heap
-  allocations or buffer copies; a `@budget(max_heap_allocs: 0,
-  max_buffer_copies: 0)` test helper enforces this for a clean layout frame.
-  Field editing reuses retained scratch state.
-- **Counters for proof.** Tests assert `UiStats` to verify skipped layout,
-  limited dirty paths and node reuse.
+  incur no `text_width` calls during layout. Empty auto-sized labels keep line
+  height (zero width), and auto-dimension buttons, toggles and fields measure
+  their label, value or placeholder. Fixed-size widgets ignore their text for
+  layout, so their intrinsic cache cannot go stale on text edits.
+- **Parent-relative cached rects and cached hit target.** Nodes store only
+  parent-relative rects; hit testing and paint accumulate origins down the
+  tree. No absolute rects are stored. The pre-view hit target is cached and
+  reused while the pointer position and retained geometry are unchanged, so
+  unchanged-pointer frames skip the hit walk; a pointer move, a press/release
+  edge or a layout run re-walks.
+- **Sibling reconciliation cursor and lazy reorder index.** Static-order builds
+  match old children through a per-parent cursor in O(1) per child. When a
+  positional or tagged reorder breaks the cursor, a lazily built sorted
+  per-parent index resolves that parent's matches in O(N log N) with O(log N)
+  lookups and per-path group cursors; duplicate paths still match the first
+  unmatched old sibling deterministically.
+- **`metrics_epoch` invalidation.** When `UiInput.metrics_epoch` changes, every
+  auto-dimension label (including empty labels), button, toggle and field is
+  invalidated and remeasured on the next layout, even with no text; fixed-size
+  widgets stay layout-clean. Cached paint fitting and caret/selection geometry
+  are invalidated for all text widgets, including fixed-size nodes whose layout
+  is skipped, and only stale caches are rebuilt.
+- **Paint fitting and caret caches prepared in `advance`.** After layout,
+  `advance` prepares per-node truncated display strings and field
+  caret/selection geometry using the metrics passed there. A node keeps its
+  cache until its text, font size, rect width, padding, caret/anchor or metrics
+  epoch changes; only stale nodes recompute fitting or caret geometry.
+  `ui.paint` is read-only and draws from these caches, but button and field
+  vertical centring still reads `text_center_offset` from the painter at draw
+  time. Keep the `advance` metrics and the painter metrics consistent and bump
+  `metrics_epoch` on font or scale changes. Paint-cache preparation
+  measurements are not counted in `UiStats.text_measures`, which stays
+  layout-only.
+- **Zero steady-state heap allocation in the frame path (invariant).** With a
+  warmed-up `Ui`, unchanged layout inputs and no accepted text edits, the frame
+  path (`view`, `ui.advance` and `ui.paint`) performs no heap allocations and
+  no buffer copies — including labels, buttons and fields backed by
+  heap-allocated (>23-byte) app strings and truncated label/field rendering.
+  Payload strings, fit strings and caret/selection caches are retained across
+  steady frames; paint performs no per-frame text clone, truncation,
+  `text_width` or caret remeasurement. Node arenas, builder frame stack, match
+  scratch/index, message queue, layout scratch and field edit scratch keep
+  capacity. `@budget` helpers enforce zero-allocation clean-frame and
+  clean-layout budgets in the runtime and layout suites, covering heap-backed
+  truncated widgets, focused idle/blink/hover/press frames and rejected
+  `max_len` typing; field editing reuses retained scratch state.
+- **Counters for proof.** `UiStats` records node reuse/creation, layout work
+  (`layout_passes`, `nodes_measured`, `nodes_arranged`, `text_measures`),
+  cached pre-view hit walks (`hit_visits`) and emitted messages (`messages`);
+  tests assert these counters to verify skipped layout, limited dirty paths,
+  node reuse and hit-walk reuse.
 
 ## Demos and engines
 
@@ -435,7 +541,8 @@ Adapter packages (`pkg/adapters/`) are thin: they implement `Painter` and
 `TextLayout` for an engine and nothing else. They own no UI runtime or state.
 
 - **Bloody** — `bloodbane_bloody.metrics(font)` for `ui.advance`, and
-  `bloodbane_bloody.painter(draw, font)` for `ui.paint(mut painter)`. After
+  `bloodbane_bloody.painter(draw, font)` for `ui.paint(mut painter)`. Both
+  derive from the same font so advance and paint metrics stay consistent. After
   painting, flush with `render.Draw2D.flush_into(mut painter.draw, mut rw)`.
 - **Bloodshot** — `bloodbane_bloodshot.recorder()` implements both interfaces;
   pass it to `ui.advance` for metrics, call `ui.paint(mut rec)`, then replay
@@ -446,9 +553,13 @@ Adapter packages (`pkg/adapters/`) are thin: they implement `Painter` and
   `bloodbane_orcblood.painter(words, unit)`; after painting, read
   `painter.words`.
 - **Custom engines** — implement `bloodbane.Painter` (`rect`, `text`) and
-  `bloodbane.TextLayout` (`text_width`, `text_center_offset`). Use the default
-  `caret_x`, `caret_index_at` and `truncate` methods as-is. Bloodbane keeps
-  all layout, focus, editing, selection geometry and widget rendering in core.
+  `bloodbane.TextLayout` (`text_width`, `text_center_offset`). `advance` uses
+  the supplied metrics for layout and paint-cache fitting; `paint` reads
+  `text_center_offset` from the painter at draw time. Use the default
+  `caret_x`, `caret_index_at` and `truncate` methods as-is. Keep the metrics
+  passed to `advance` and the painter's metrics consistent, and bump
+  `metrics_epoch` when fonts or scale change. Bloodbane keeps all layout,
+  focus, editing, selection geometry and widget rendering in core.
 
 Runner contract:
 
@@ -456,21 +567,24 @@ Runner contract:
    create it once with `bloodbane.Ui.new(theme, width, height)` and call
    `ui.resize` when the viewport changes.
 2. Translate host input into a `bloodbane.UiInput` each frame (pointer in
-   logical units, edge-event flags, typed characters, backspace count,
+   logical units, edge-event flags, typed/pasted characters, backspace count,
    elapsed `dt`, metrics epoch) and call `ui.advance(input, metrics, mut app,
-   view, update)` once in the update/step phase.
-3. In the draw phase, construct the adapter painter for the frame and call
-   `ui.paint(mut painter)`. For split step/draw engines (OrcBlood, and
-   deterministic scratch replay such as Bloodshot's film), advance in step
-   and paint in draw; when replaying arbitrary frames without host state,
-   rebuild the `Ui` and app deterministically from frame 0 to the sampled
-   frame.
+   view, update)` once in the update/step phase. The metrics passed here are
+   used for layout and for preparing cached paint fitting; bump
+   `metrics_epoch` when they change.
+3. In the draw phase, construct the adapter painter for the frame (with metrics
+   consistent with those passed to `advance`) and call `ui.paint(mut painter)`.
+   For split step/draw engines (OrcBlood, and deterministic scratch replay such
+   as Bloodshot's film), advance in step and paint in draw; when replaying
+   arbitrary frames without host state, rebuild the `Ui` and app
+   deterministically from frame 0 to the sampled frame.
 4. Read `ui.stats()` after `advance` for diagnostics and tests. Keep
    authoritative game state in the app, not in UI nodes, and step app-owned
    animations (such as `Anim` progress and pulse) alongside the frame advance.
 
 Because input, time and metrics are all supplied by the caller, replaying the
-same input sequence yields identical messages, rectangles and paint output.
+same input sequence with consistent advance and paint metrics yields identical
+messages, rectangles and paint output.
 
 ## Working in this repository
 
@@ -492,7 +606,7 @@ because those engines own their project layout and build commands.
 │   ├── bloody/               # bloodbane_bloody package (Draw2D + FontAtlas)
 │   ├── orcblood/             # bloodbane_orcblood package (kit.Words; retained Blood 0.0.26 consumer)
 │   └── bloodshot/            # bloodbane_bloodshot package (Stage recorder + replay)
-├── tests/                    # library tests: view runtime and incremental layout/oracle counters
+├── tests/                    # library tests: primitives, view runtime/paint and incremental layout/oracle counters
 ├── demos/
 │   ├── shared/               # engine-neutral declarative demo view/update and timeline tests
 │   ├── bloody/
@@ -538,8 +652,8 @@ under `~/.local/share/orc-blood` (override with `ORC_HOME`).
 
 ```sh
 make test           # Bloodbane + demos/shared unit tests (Blood 0.0.29)
-make check          # blood check + blood lint on library, adapters and Bloody demo
-make lint           # blood lint over pkg/, tests/ and demo packages
+make check          # typecheck bloodbane, Bloody adapter, shared demo and Bloody runner; lint those plus tests
+make lint           # blood lint over pkg/, tests/, Bloody adapter, shared demo and Bloody runner
 make e2e            # capture gated demos (Bloody, Bloodshot), validate frames, encode GIFs, refresh README demo block
 make e2e-all        # make e2e plus non-gating OrcBlood
 make e2e-bloody     # Bloody capture + docs/media/bloody-demo.gif
@@ -547,6 +661,12 @@ make e2e-bloodshot  # Bloodshot capture + docs/media/bloodshot-demo.gif
 make e2e-orcblood   # retained OrcBlood capture; reports expected failure unless ORC_REQUIRE=1
 ```
 
+`make check` typechecks the `bloodbane` library, the Bloody adapter
+(`pkg/adapters/bloody`), the shared demo (`demos/shared`) and the Bloody runner
+(`demos/bloody/runner`), then lints `pkg/*.blood`, `pkg/view`, `tests`,
+`pkg/adapters/bloody`, `demos/shared` and `demos/bloody/runner`. The Bloodshot
+adapter and demo are compiled by the Bloodshot e2e staging and build
+(`make e2e-bloodshot`), not by `make check`; OrcBlood remains non-gating.
 `make e2e` covers the gated engines (Bloody and Bloodshot) and refreshes only
 their demo block entries. `make e2e-orcblood` is non-gating: it reports the
 expected failure of the retained Blood 0.0.26 consumer without failing
@@ -560,16 +680,28 @@ in this README are pipeline outputs; `make e2e` refreshes the block between the
 
 `make test` runs the Bloodbane package tests and the shared demo tests:
 
-- `tests/bloodbane_tests.blood` — view runtime behaviour: click/keyboard
+- `tests/bloodbane_tests.blood` — low-level primitives: `Color` helpers,
+  `Anim` retarget/step easing and invalid-input handling, `TextLayout` default
+  codepoint helpers (`caret_x`, `caret_index_at`, `truncate`), and `Theme.dark`
+  tokens with contrast checks.
+- `tests/view_runtime_tests.blood` — view runtime and paint: click/keyboard
   activation, disabled controls, focus traversal and rings, field
-  focus/caret/drag/typing/backspace/`max_len`, blink, `FieldEvent` lag and
-  same-frame text edits, message FIFO order and deterministic replay, paint
-  output, theme tokens and colour helpers.
-- `tests/layout_tests.blood` — incremental layout against a full-recompute
-  oracle, dirty-path/counter assertions (zero layout on animation-only and
-  fixed-size text-edit frames), root resize, `metrics_epoch` invalidation,
-  identity preservation with tags, duplicate-tag determinism and the
-  zero-allocation clean-frame budget.
+  focus/caret/drag/typing/backspace/`max_len` (rejected insertions and batched
+  paste/multibyte edits), blink, `FieldEvent` lag and same-frame text edits,
+  message FIFO order and deterministic replay, path/tag identity, pruning and
+  large reorder matching, node reuse and cached hit-visit counters, clean-frame
+  layout skipping, cached truncation/caret refresh on text/size/epoch changes,
+  zero-allocation frame budgets (including heap-backed and truncated widgets,
+  focused idle/blink/hover/press frames and rejected `max_len` typing), and
+  widget/panel/progress paint geometry, colours, alignment and truncation.
+- `tests/layout_tests.blood` — flex layout and intrinsic sizing (including
+  wrapped-container cross sizes and empty auto-label line height) against a
+  full-recompute oracle, heap-backed text measurement, dirty-path/counter
+  assertions (clean-frame traversal skip, zero layout on animation-only,
+  identical rebuild and fixed-size text-edit frames), root resize,
+  `metrics_epoch`/empty-auto-label/theme font-size invalidation, tag reorder
+  identity, duplicate-tag determinism, NaN/negative sanitization, differential
+  style/structure/resize matrices and the zero-allocation clean-layout budget.
 - `demos/shared/demo_tests.blood` — the complete scripted demo timeline,
   disabled-control/blur/selection behaviour and paint output.
 

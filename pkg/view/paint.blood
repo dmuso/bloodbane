@@ -2,8 +2,10 @@ namespace bloodbane
 
 // Declarative view paint pass: pre-order traversal over the retained node arena
 // and internal widget body drawing. Paint is read-only: it never mutates nodes,
-// state or stats and never runs layout. Text is passed by read; a fitting label
-// or field value is drawn without allocating.
+// state, stats or caches and never runs layout or text fitting. Horizontal text
+// fitting, truncation and caret/selection geometry are prepared after layout in
+// `paint_prepare` whenever text, size, width, caret/anchor or metrics change;
+// steady frames draw from those caches without measuring or allocating.
 
 /// Caret bar width in logical units.
 priv const PAINT_CURSOR_WIDTH: f32 = 2.0f32
@@ -12,41 +14,181 @@ priv const PAINT_CURSOR_WIDTH: f32 = 2.0f32
 /// not needlessly truncated.
 priv const PAINT_LABEL_EPSILON: f32 = 0.0001f32
 
-priv fn paint_clamp_index(index: u64, total: u64) -> u64 {
-	if index > total { total } else { index }
+/// Invalidates metric-dependent paint caches after a metrics epoch change.
+priv fn paint_invalidate_metrics(mut nodes: Vec<Node>) {
+	for i in 0..nodes.len() {
+		match nodes[i].kind {
+			NodeKind.Label { .. }
+				| NodeKind.Button { .. }
+				| NodeKind.Toggle { .. }
+				| NodeKind.Field { .. } => {
+				nodes[i].cache_valid = false
+				nodes[i].cache_marks_valid = false
+			},
+			_ => {},
+		}
+	}
 }
 
-priv fn paint_draw_label<P: bloodbane.Painter + bloodbane.TextLayout>(
+/// Prepares cached paint geometry for every node after layout. Nodes whose
+/// fitting inputs are unchanged keep their moved cache strings and geometry;
+/// only changed nodes run text measurement, truncation or caret geometry.
+priv fn paint_prepare<T: ?Discard + bloodbane.TextLayout>(
+	mut nodes: Vec<Node>,
+	metrics: T,
+) {
+	for i in 0..nodes.len() {
+		match nodes[i].kind {
+			NodeKind.Label { text, size, .. } => {
+				let rect_w = nodes[i].rel_rect.w
+				let stale = !nodes[i].cache_valid
+					|| nodes[i].cache_width != rect_w
+					|| nodes[i].cache_size != size
+				if stale {
+					if rect_w > 0.0f32 && rect_w.is_finite() {
+						let text_w = bloodbane.TextLayout.text_width(metrics, text, size)
+						if !(text_w <= rect_w + PAINT_LABEL_EPSILON) {
+							let fitted = bloodbane.TextLayout.truncate(metrics, text, size, rect_w)
+							nodes[i].fit_w = bloodbane.TextLayout.text_width(metrics, fitted, size)
+							nodes[i].fit_text = move fitted
+							nodes[i].fit_truncated = true
+						} else {
+							nodes[i].fit_text = ""
+							nodes[i].fit_truncated = false
+							nodes[i].fit_w = text_w
+						}
+					} else {
+						nodes[i].fit_text = ""
+						nodes[i].fit_truncated = false
+						nodes[i].fit_w = 0.0f32
+					}
+					nodes[i].cache_valid = true
+					nodes[i].cache_width = rect_w
+					nodes[i].cache_size = size
+				}
+			},
+			NodeKind.Button { label, font_size, .. } | NodeKind.Toggle { label, font_size, .. } => {
+				let rect_w = nodes[i].rel_rect.w
+				let stale = !nodes[i].cache_valid
+					|| nodes[i].cache_width != rect_w
+					|| nodes[i].cache_size != font_size
+				if stale {
+					nodes[i].fit_w = bloodbane.TextLayout.text_width(metrics, label, font_size)
+					nodes[i].fit_text = ""
+					nodes[i].fit_truncated = false
+					nodes[i].cache_valid = true
+					nodes[i].cache_width = rect_w
+					nodes[i].cache_size = font_size
+				}
+			},
+			NodeKind.Field { value, placeholder, font_size, pad_x, .. } => {
+				let rect_w = nodes[i].rel_rect.w
+				let display_stale = !nodes[i].cache_valid
+					|| nodes[i].cache_width != rect_w
+					|| nodes[i].cache_size != font_size
+					|| nodes[i].cache_pad_x != pad_x
+				if display_stale {
+					let inner_w = rect_w - pad_x * 2.0f32
+					if inner_w > 0.0f32 && !value.is_empty() {
+						let shown_w = bloodbane.TextLayout.text_width(metrics, value, font_size)
+						if shown_w <= inner_w {
+							nodes[i].fit_text = ""
+							nodes[i].fit_truncated = false
+							nodes[i].fit_w = shown_w
+						} else {
+							let fitted = bloodbane.TextLayout.truncate(metrics, value, font_size, inner_w)
+							nodes[i].fit_w = bloodbane.TextLayout.text_width(metrics, fitted, font_size)
+							nodes[i].fit_text = move fitted
+							nodes[i].fit_truncated = true
+						}
+					} else if inner_w > 0.0f32 {
+						let shown_w = bloodbane.TextLayout.text_width(metrics, placeholder, font_size)
+						if shown_w <= inner_w {
+							nodes[i].fit_text = ""
+							nodes[i].fit_truncated = false
+							nodes[i].fit_w = shown_w
+						} else {
+							let fitted = bloodbane.TextLayout.truncate(metrics, placeholder, font_size, inner_w)
+							nodes[i].fit_w = bloodbane.TextLayout.text_width(metrics, fitted, font_size)
+							nodes[i].fit_text = move fitted
+							nodes[i].fit_truncated = true
+						}
+					} else {
+						nodes[i].fit_text = ""
+						nodes[i].fit_truncated = false
+						nodes[i].fit_w = 0.0f32
+					}
+					nodes[i].cache_valid = true
+					nodes[i].cache_width = rect_w
+					nodes[i].cache_size = font_size
+					nodes[i].cache_pad_x = pad_x
+					nodes[i].cache_marks_valid = false
+				}
+				let caret = nodes[i].state.caret
+				let anchor = nodes[i].state.anchor
+				let marks_stale = !nodes[i].cache_marks_valid
+					|| nodes[i].cache_caret != caret
+					|| nodes[i].cache_anchor != anchor
+				if marks_stale {
+					let inner_w = rect_w - pad_x * 2.0f32
+					let sel_active = false
+					let sx0 = 0.0f32
+					let sx1 = 0.0f32
+					let caret_x = 0.0f32
+					if inner_w > 0.0f32 {
+						let total = text_len(value)
+						let ca = text_clamp_index(anchor, total)
+						let cc = text_clamp_index(caret, total)
+						if ca != cc {
+							sel_active = true
+							let start = if ca < cc { ca } else { cc }
+							let end = if ca < cc { cc } else { ca }
+							let x0 = bloodbane.TextLayout.caret_x(metrics, value, font_size, start)
+							let x1 = bloodbane.TextLayout.caret_x(metrics, value, font_size, end)
+							sx0 = if x0 < 0.0f32 { 0.0f32 } else if x0 > inner_w { inner_w } else { x0 }
+							sx1 = if x1 < 0.0f32 { 0.0f32 } else if x1 > inner_w { inner_w } else { x1 }
+						}
+						caret_x = bloodbane.TextLayout.caret_x(metrics, value, font_size, cc)
+					}
+					nodes[i].cache_sel_active = sel_active
+					nodes[i].cache_sel_x0 = sx0
+					nodes[i].cache_sel_x1 = sx1
+					nodes[i].cache_caret_x = caret_x
+					nodes[i].cache_caret = caret
+					nodes[i].cache_anchor = anchor
+					nodes[i].cache_marks_valid = true
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
+priv fn paint_draw_label<P: bloodbane.Painter>(
 	mut painter: P,
 	rect: Rect,
 	text: str,
 	size: f32,
-	color: bloodbane.Color,
+	fit_text: str,
+	fit_truncated: bool,
+	fit_w: f32,
 	align: bloodbane.TextAlign,
+	color: bloodbane.Color,
 ) {
 	if !(rect.w > 0.0f32) || !rect.w.is_finite() {
 		return ()
 	}
-	let text_w = bloodbane.TextLayout.text_width(painter, text, size)
-	let truncated = !(text_w <= rect.w + PAINT_LABEL_EPSILON)
-	let shown = if truncated {
-		bloodbane.TextLayout.truncate(painter, text, size, rect.w)
-	} else {
-		text
-	}
-	let drawn_w = if !truncated {
-		text_w
-	} else if align == bloodbane.TextAlign.Start {
-		0.0f32
-	} else {
-		bloodbane.TextLayout.text_width(painter, shown, size)
-	}
+	let drawn_w = if fit_truncated && align == bloodbane.TextAlign.Start { 0.0f32 } else { fit_w }
 	let tx = match align {
 		bloodbane.TextAlign.Start => rect.x,
 		bloodbane.TextAlign.Center => rect.x + (rect.w - drawn_w) * 0.5f32,
 		bloodbane.TextAlign.End => rect.x + rect.w - drawn_w,
 	}
-	bloodbane.Painter.text(mut painter, tx, rect.y, size, shown, color)
+	if fit_truncated {
+		bloodbane.Painter.text(mut painter, tx, rect.y, size, fit_text, color)
+	} else {
+		bloodbane.Painter.text(mut painter, tx, rect.y, size, text, color)
+	}
 }
 
 priv fn paint_draw_button<P: bloodbane.Painter + bloodbane.TextLayout>(
@@ -64,6 +206,7 @@ priv fn paint_draw_button<P: bloodbane.Painter + bloodbane.TextLayout>(
 	has_focus: bool,
 	focus_id: u64,
 	focus_visible: bool,
+	label_w: f32,
 ) {
 	let bg = match kind {
 		bloodbane.ButtonKind.Primary => theme.accent,
@@ -96,8 +239,7 @@ priv fn paint_draw_button<P: bloodbane.Painter + bloodbane.TextLayout>(
 	bloodbane.Painter.rect(mut painter, rect.x, rect.y, rect.w, rect.h, radius, fill.scale_alpha(alpha_scale))
 	let ink = text.scale_alpha(alpha_scale)
 	let ty = rect.y + rect.h * 0.5f32 - bloodbane.TextLayout.text_center_offset(painter, font_size)
-	let text_w = bloodbane.TextLayout.text_width(painter, label, font_size)
-	let tx = rect.x + (rect.w - text_w) * 0.5f32
+	let tx = rect.x + (rect.w - label_w) * 0.5f32
 	bloodbane.Painter.text(mut painter, tx, ty, font_size, label, ink)
 }
 
@@ -116,6 +258,12 @@ priv fn paint_draw_field<P: bloodbane.Painter + bloodbane.TextLayout>(
 	has_focus: bool,
 	focus_id: u64,
 	cursor_visible: bool,
+	fit_text: str,
+	fit_truncated: bool,
+	sel_active: bool,
+	sel_x0: f32,
+	sel_x1: f32,
+	caret_x: f32,
 ) {
 	let focused = has_focus && focus_id == path
 	let hover_raw = state.hover.value
@@ -133,42 +281,29 @@ priv fn paint_draw_field<P: bloodbane.Painter + bloodbane.TextLayout>(
 	let line_offset = bloodbane.TextLayout.text_center_offset(painter, font_size)
 	let ty = rect.y + rect.h * 0.5f32 - line_offset
 	let has_text = !value.is_empty()
-	let shown = if has_text { value } else { placeholder }
 	let ink = if has_text { theme.text } else { theme.muted }.scale_alpha(alpha_scale)
-	let total = text_len(value)
-	let anchor = paint_clamp_index(state.anchor, total)
-	let caret = paint_clamp_index(state.caret, total)
-	if focused && anchor != caret {
-		let start = if anchor < caret { anchor } else { caret }
-		let end = if anchor < caret { caret } else { anchor }
-		let sx0 = bloodbane.TextLayout.caret_x(painter, value, font_size, start)
-		let sx1 = bloodbane.TextLayout.caret_x(painter, value, font_size, end)
-		if sx0 < 0.0f32 { sx0 = 0.0f32 }
-		if sx1 < 0.0f32 { sx1 = 0.0f32 }
-		if sx0 > inner_w { sx0 = inner_w }
-		if sx1 > inner_w { sx1 = inner_w }
-		if sx1 > sx0 {
+	if focused && sel_active {
+		if sel_x1 > sel_x0 {
 			let sel_h = line_offset * 2.0f32
 			let sel_y = rect.y + rect.h * 0.5f32 - line_offset
 			let sel_color = theme.selection.scale_alpha(alpha_scale)
 			bloodbane.Painter.rect(
 				mut painter,
-				inner_left + sx0, sel_y, sx1 - sx0, sel_h,
+				inner_left + sel_x0, sel_y, sel_x1 - sel_x0, sel_h,
 				2.0f32,
 				sel_color,
 			)
 		}
 	}
-	let shown_w = bloodbane.TextLayout.text_width(painter, shown, font_size)
-	let fitted = if shown_w <= inner_w {
-		shown
+	if fit_truncated {
+		bloodbane.Painter.text(mut painter, inner_left, ty, font_size, fit_text, ink)
+	} else if has_text {
+		bloodbane.Painter.text(mut painter, inner_left, ty, font_size, value, ink)
 	} else {
-		bloodbane.TextLayout.truncate(painter, shown, font_size, inner_w)
+		bloodbane.Painter.text(mut painter, inner_left, ty, font_size, placeholder, ink)
 	}
-	bloodbane.Painter.text(mut painter, inner_left, ty, font_size, fitted, ink)
 	if focused && (cursor_visible || state.dragging) {
-		let cx_off = bloodbane.TextLayout.caret_x(painter, value, font_size, caret)
-		let cx = inner_left + cx_off + 1.0f32
+		let cx = inner_left + caret_x + 1.0f32
 		let max_x = rect.x + rect.w - pad_x - PAINT_CURSOR_WIDTH
 		if cx > max_x { cx = max_x }
 		if cx < inner_left { cx = inner_left }
@@ -231,26 +366,35 @@ priv fn paint_walk_node<P: bloodbane.Painter + bloodbane.TextLayout>(
 	let path = nodes[idx].path
 	let state = node_state_copy(nodes[idx].state)
 	let first_child = nodes[idx].first_child
+	let fit_truncated = nodes[idx].fit_truncated
+	let fit_w = nodes[idx].fit_w
+	let cache_sel_active = nodes[idx].cache_sel_active
+	let cache_sel_x0 = nodes[idx].cache_sel_x0
+	let cache_sel_x1 = nodes[idx].cache_sel_x1
+	let cache_caret_x = nodes[idx].cache_caret_x
 	match nodes[idx].kind {
 		NodeKind.Root | NodeKind.Column | NodeKind.Row => {},
 		NodeKind.Panel { color, radius } => {
 			bloodbane.Painter.rect(mut painter, rect.x, rect.y, rect.w, rect.h, radius, color)
 		},
 		NodeKind.Label { text, size, color, align } => {
-			paint_draw_label(mut painter, rect, text, size, color, align)
+			paint_draw_label(
+				mut painter, rect, text, size, nodes[idx].fit_text,
+				fit_truncated, fit_w, align, color,
+			)
 		},
 		NodeKind.Button { label, kind, font_size, radius, enabled, .. } => {
 			paint_draw_button(
 				mut painter, rect, path, state, theme, label, kind,
 				font_size, radius, enabled, false,
-				has_focus, focus_id, focus_visible,
+				has_focus, focus_id, focus_visible, fit_w,
 			)
 		},
 		NodeKind.Toggle { label, kind, font_size, radius, enabled, active } => {
 			paint_draw_button(
 				mut painter, rect, path, state, theme, label, kind,
 				font_size, radius, enabled, active,
-				has_focus, focus_id, focus_visible,
+				has_focus, focus_id, focus_visible, fit_w,
 			)
 		},
 		NodeKind.Field { value, placeholder, font_size, radius, pad_x, enabled, .. } => {
@@ -258,6 +402,8 @@ priv fn paint_walk_node<P: bloodbane.Painter + bloodbane.TextLayout>(
 				mut painter, rect, path, state, theme, value, placeholder,
 				font_size, radius, pad_x, enabled,
 				has_focus, focus_id, cursor_visible,
+				nodes[idx].fit_text, fit_truncated,
+				cache_sel_active, cache_sel_x0, cache_sel_x1, cache_caret_x,
 			)
 		},
 		NodeKind.Progress { value, track, fill, radius } => {
@@ -279,7 +425,7 @@ priv fn paint_walk_node<P: bloodbane.Painter + bloodbane.TextLayout>(
 ///
 /// Parent-relative `rel_rect` origins are accumulated down the tree, widget
 /// bodies are drawn with `theme`, and focus/caret visuals use the runtime's
-/// focus and blink flags. Read-only: no mutation, layout or normal-path alloc.
+/// focus and blink flags. Read-only: no mutation, layout or allocation.
 priv fn paint_nodes<P: bloodbane.Painter + bloodbane.TextLayout>(
 	nodes: Vec<Node>,
 	theme: bloodbane.Theme,

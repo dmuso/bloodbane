@@ -4,11 +4,15 @@ namespace bloodbane
 // measure cache, parent-relative arrangement and a full-recompute test oracle.
 
 /// Marks metric-dependent leaf widgets dirty after a metrics epoch change.
-/// Fixed-size label/button/field nodes do not depend on text metrics and stay clean.
-priv fn layout_invalidate_metrics(mut nodes: Vec<Node>) {
+/// Every auto-dimension label/button/toggle/field depends on text metrics,
+/// including empty labels and empty value/placeholder fields. Fixed-size
+/// widgets do not depend on text metrics and stay clean. Returns true when any
+/// node was marked so callers can raise their layout dirty hint.
+priv fn layout_invalidate_metrics(mut nodes: Vec<Node>) -> bool {
+	let marked = false
 	for i in 0..nodes.len() {
 		let mark = match nodes[i].kind {
-			NodeKind.Label { .. } => !nodes[i].measure_a.is_empty(),
+			NodeKind.Label { .. } => node_auto_dims(nodes[i].style),
 			NodeKind.Button { .. } | NodeKind.Toggle { .. } => node_auto_dims(nodes[i].style),
 			NodeKind.Field { .. } => node_auto_dims(nodes[i].style),
 			_ => false,
@@ -16,8 +20,10 @@ priv fn layout_invalidate_metrics(mut nodes: Vec<Node>) {
 		if mark {
 			nodes[i].self_dirty = true
 			nodes[i].arrange_dirty = true
+			marked = true
 		}
 	}
+	marked
 }
 
 /// Bottom-up dirty propagation. `measure_dirty` covers intrinsic measurement;
@@ -52,6 +58,27 @@ priv fn layout_propagate(mut nodes: Vec<Node>, idx: u64) {
 	}
 }
 
+/// Marks wrapping containers whose main size depends on parent/root bounds
+/// (Auto or Percent main) as measure-dirty so ancestor size changes refresh
+/// their intrinsic cross size. Returns true when anything in this subtree was
+/// marked, raising `measure_dirty`/`arrange_dirty` on ancestors too.
+priv fn layout_mark_context_wrap(mut nodes: Vec<Node>, idx: u64) -> bool {
+	let marked = node_wrap_main_context(flex_style_copy(nodes[idx].style))
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		if layout_mark_context_wrap(mut nodes, child) {
+			marked = true
+		}
+		child = nodes[child].next_sibling
+	}
+	if marked {
+		nodes[idx].measure_dirty = true
+		nodes[idx].arrange_dirty = true
+		nodes[idx].has_dirty_subtree = true
+	}
+	marked
+}
+
 /// Post-order measurement of nodes with `measure_dirty`. Children are measured
 /// before their parent; intrinsic changes mark the parent's arrange dirty.
 priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
@@ -59,6 +86,7 @@ priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
 	idx: u64,
 	metrics: M,
 	mut stats: bloodbane.UiStats,
+	bounds: Rect,
 ) {
 	if !nodes[idx].measure_dirty {
 		return ()
@@ -66,14 +94,14 @@ priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
 	let child = nodes[idx].first_child
 	while child != NODE_NONE {
 		if nodes[child].measure_dirty {
-			layout_measure_node(mut nodes, child, metrics, mut stats)
+			layout_measure_node(mut nodes, child, metrics, mut stats, bounds)
 		}
 		child = nodes[child].next_sibling
 	}
 	let old_w = nodes[idx].intrinsic_w
 	let old_h = nodes[idx].intrinsic_h
 	stats.nodes_measured += 1u64
-	let (w, h) = intrinsic_box(nodes, idx, metrics, mut stats)
+	let (w, h) = intrinsic_box(nodes, idx, metrics, mut stats, bounds)
 	nodes[idx].intrinsic_w = w
 	nodes[idx].intrinsic_h = h
 	nodes[idx].measure_dirty = false
@@ -116,33 +144,44 @@ priv fn layout_arrange_node(
 /// Root ignores its own width/height/margin/basis and uses `bounds.w`/`bounds.h`
 /// as its border box, stored at relative origin `(0, 0)`. A bounds dimension
 /// change marks the root arrange-dirty only, so resize rearranges without
-/// remeasuring text. All counters accumulate into `stats`; the caller resets
-/// `UiStats` at frame start.
+/// remeasuring text. When `dirty_hint` is false and the root bounds are
+/// unchanged, this returns immediately without traversing the tree (`false`).
+/// Otherwise it runs dirty propagation, measurement and arrangement and returns
+/// `true`. All counters accumulate into `stats`; the caller resets `UiStats` at
+/// frame start.
 priv fn layout_run<M: ?Discard + bloodbane.TextLayout>(
 	mut nodes: Vec<Node>,
 	bounds: Rect,
 	metrics: M,
 	mut scratch: LayoutScratch,
 	mut stats: bloodbane.UiStats,
-) {
+	dirty_hint: bool,
+) -> bool {
 	if nodes.len() == 0u64 {
-		return ()
+		return false
 	}
 	let safe_w = nonneg(bounds.w)
 	let safe_h = nonneg(bounds.h)
 	let bounds_changed = nodes[0u64].rel_rect.w != safe_w || nodes[0u64].rel_rect.h != safe_h
+	if !dirty_hint && !bounds_changed {
+		return false
+	}
 	if bounds_changed {
 		nodes[0u64].arrange_dirty = true
 	}
 	nodes[0u64].rel_rect = rect_new(0.0f32, 0.0f32, safe_w, safe_h)
 	layout_propagate(mut nodes, 0u64)
+	if nodes[0u64].measure_dirty || bounds_changed {
+		let _ = layout_mark_context_wrap(mut nodes, 0u64)
+	}
 	if nodes[0u64].measure_dirty {
-		layout_measure_node(mut nodes, 0u64, metrics, mut stats)
+		layout_measure_node(mut nodes, 0u64, metrics, mut stats, bounds)
 	}
 	if nodes[0u64].arrange_dirty || nodes[0u64].has_dirty_subtree {
 		stats.layout_passes += 1u64
 		layout_arrange_node(mut nodes, 0u64, mut scratch, mut stats)
 	}
+	true
 }
 
 /// Full-recompute oracle for tests: resets all caches and dirty flags, runs a
@@ -184,7 +223,7 @@ priv fn layout_oracle<M: ?Discard + bloodbane.TextLayout>(
 	}
 	let scratch = layout_scratch_new()
 	let stats = bloodbane.UiStats {}
-	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats)
+	let _ = layout_run(mut nodes, bounds, metrics, mut scratch, mut stats, true)
 	for i in 0..count {
 		out.push(nodes[i].rel_rect)
 	}

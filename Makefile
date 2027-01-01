@@ -1,5 +1,7 @@
 # Bloodbane declarative view framework workspace commands. Every Blood command runs through the pinned Nix
 # dev shells so Blood 0.0.29 and the vendored engines come from flake.lock.
+# `check` and `lint` cover the library, the Bloody adapter, the shared demo and the Bloody runner (`lint` also
+# covers tests). The Bloodshot adapter and demo are compiled by `e2e-bloodshot` staging/build; OrcBlood is non-gating.
 SHELL := /bin/bash
 
 BLOODY := nix develop ".\#bloody" --command bash -c
@@ -20,8 +22,8 @@ help:
 		'help' 'Show this command list' \
 		'fetch' 'Refresh package.lock and fetch pinned Blood packages' \
 		'test' 'Run Bloodbane and shared demo unit tests (Blood 0.0.29)' \
-		'check' 'Typecheck and lint the library, adapters, and demo runner' \
-		'lint' 'Lint the library, tests, and demo packages' \
+		'check' 'Typecheck library, Bloody adapter, shared demo and Bloody runner, then lint those plus tests' \
+		'lint' 'Lint library, tests, Bloody adapter, shared demo and Bloody runner' \
 		'e2e' 'Capture and verify gated demos (Bloody, Bloodshot); refresh README GIFs' \
 		'e2e-all' 'Capture and verify all demos, including non-gating OrcBlood' \
 		'e2e-bloody' 'Capture and verify the Bloody demo' \

@@ -151,6 +151,7 @@ priv enum bloodbane.RtMsg {
 	Toggle
 	Field(bloodbane.FieldEvent)
 	FieldB(bloodbane.FieldEvent)
+	RowField(str, bloodbane.FieldEvent)
 }
 
 priv struct bloodbane.RtApp {
@@ -175,6 +176,14 @@ priv struct bloodbane.RtApp {
 	pub expand: bool = false
 	pub label_changed: bool = false
 	pub width_flag: bool = false
+	pub long_label: str = ""
+	pub long_button: str = ""
+	pub long_field: str = ""
+	pub long_placeholder: str = ""
+	pub row_keys: Vec<str> = []
+	pub row_events: Vec<bloodbane.FieldEvent> = []
+	pub row_count: u64 = 0u64
+	pub rows_reversed: bool = false
 }
 
 priv fn bloodbane.rt_update(mut app: bloodbane.RtApp, move msg: bloodbane.RtMsg) {
@@ -213,6 +222,13 @@ priv fn bloodbane.rt_update(mut app: bloodbane.RtApp, move msg: bloodbane.RtMsg)
 			app.field_b_text = t
 			app.events_b.push(move ev)
 			app.order.push(20u64)
+		},
+		bloodbane.RtMsg.RowField(key, ev) => {
+			let t = ev.text.clone()
+			app.field_text = t
+			app.row_keys.push(move key)
+			app.row_events.push(move ev)
+			app.order.push(30u64)
 		},
 	}
 }
@@ -427,7 +443,7 @@ test "button emits once on press and release inside" {
 	assert(app.click_a == 0u64)
 	ui.advance(bloodbane.rt_release(60.0f32, 12.0f32), metrics, mut app, bloodbane.rt_button_view, bloodbane.rt_update)
 	assert(app.click_a == 1u64)
-	assert(bloodbane.Ui.stats(ui).messages == 1u64)
+	assert(bloodbane.Ui.stats(ui).messages == 1u32)
 }
 
 test "button release outside and press outside release inside do not emit" {
@@ -2694,4 +2710,672 @@ test "button and field text centre using the painter line offset" {
 	assert(bloodbane.rt_near(rec.texts[gi].size, 20.0f32))
 	assert(bloodbane.rt_near(rec.texts[fhi].y, 46.0f32))
 	assert(bloodbane.rt_near(rec.texts[fhi].x, 12.0f32))
+}
+
+/// Builds an owned heap-backed string (>23 bytes) from two literals.
+priv fn bloodbane.rt_heap_text(a: str, b: str) -> str {
+	let out = ""
+	std.text.push(mut out, a)
+	std.text.push(mut out, b)
+	out
+}
+
+/// Painter metrics whose text width scales with the requested font size so
+/// cached truncation can be exercised across size and metrics changes.
+@derive(Copy)
+priv struct bloodbane.RtScaleMetrics {
+	pub char_w: f32 = 10.0f32
+}
+
+impl bloodbane.TextLayout for bloodbane.RtScaleMetrics {
+	fn text_width(p: bloodbane.RtScaleMetrics, text: str, size: f32) -> f32 {
+		text_len(text).to_f32() * p.char_w * size / 10.0f32
+	}
+	fn text_center_offset(p: bloodbane.RtScaleMetrics, size: f32) -> f32 {
+		size * 0.5f32
+	}
+}
+
+priv fn bloodbane.rt_heap_budget_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	ui.panel(
+		width: bloodbane.Dimension.Fixed(600.0f32),
+		height: bloodbane.Dimension.Fixed(400.0f32),
+		align: bloodbane.Align.Start,
+	) { mut ui =>
+		ui.label(
+			app.long_label,
+			width: bloodbane.Dimension.Fixed(120.0f32),
+			height: bloodbane.Dimension.Fixed(20.0f32),
+		)
+		ui.label(app.long_label)
+		ui.button(
+			app.long_button,
+			bloodbane.RtMsg.ClickA,
+			width: bloodbane.Dimension.Fixed(140.0f32),
+			height: bloodbane.Dimension.Fixed(24.0f32),
+		)
+		ui.button(app.long_button, bloodbane.RtMsg.ClickB)
+		ui.field_with(
+			app.long_placeholder,
+			app.long_field,
+			width: bloodbane.Dimension.Fixed(120.0f32),
+			height: bloodbane.Dimension.Fixed(24.0f32),
+		) { move ev => bloodbane.RtMsg.Field(ev) }
+		ui.field_with(
+			app.long_placeholder,
+			app.long_field,
+			bloodbane.FieldOpts {},
+		) { move ev => bloodbane.RtMsg.FieldB(ev) }
+	}
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn bloodbane.rt_budget_heap_frame(
+	mut ui: bloodbane.Ui<bloodbane.RtMsg>,
+	input: bloodbane.UiInput,
+	mut app: bloodbane.RtApp,
+	metrics: bloodbane.TestMetrics,
+) {
+	ui.advance(input, metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	let null = bloodbane.TestNullPainter {}
+	ui.paint(mut null)
+}
+
+priv fn bloodbane.rt_maxlen_budget_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	ui.field_with(
+		app.long_placeholder,
+		app.long_field,
+		max_len: 30u64,
+		width: bloodbane.Dimension.Fixed(120.0f32),
+		height: bloodbane.Dimension.Fixed(24.0f32),
+	) { move ev => bloodbane.RtMsg.Field(ev) }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn bloodbane.rt_budget_maxlen_frame(
+	mut ui: bloodbane.Ui<bloodbane.RtMsg>,
+	input: bloodbane.UiInput,
+	mut app: bloodbane.RtApp,
+	metrics: bloodbane.TestMetrics,
+) {
+	ui.advance(input, metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
+	let null = bloodbane.TestNullPainter {}
+	ui.paint(mut null)
+}
+
+priv fn bloodbane.rt_heap_budget_app() -> bloodbane.RtApp {
+	bloodbane.RtApp {
+		long_label: bloodbane.rt_heap_text("abcdefghijklmnopqrst", "uvwxyz0123456789"),
+		long_button: bloodbane.rt_heap_text("button-label-1234567890", "abcdefghijklmnopqrstuvwxyz"),
+		long_field: bloodbane.rt_heap_text("ABCDEFGHIJKLMNOPQRST", "UVWXYZ0123456789"),
+		long_placeholder: bloodbane.rt_heap_text("placeholder text that is", "definitely over twenty-three bytes"),
+	}
+}
+
+test "heap-backed auto fixed and truncated widgets fit zero allocation budget" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.rt_heap_budget_app()
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 800.0f32, 500.0f32)
+	for _ in 0..5u64 {
+		ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	}
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "abcdefghijk…") is .Some)
+	assert(bloodbane.rt_text_index(rec, "ABCDEFGH…") is .Some)
+	assert(bloodbane.rt_text_index(rec, app.long_field) is .Some)
+	let input = bloodbane.UiInput { pointer_x: 1000.0f32, pointer_y: 1000.0f32 }
+	bloodbane.rt_budget_heap_frame(mut ui, input, mut app, metrics)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+}
+
+test "focused idle caret blink and hover press frames fit zero allocation budget" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.rt_heap_budget_app()
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 800.0f32, 500.0f32)
+	for _ in 0..5u64 {
+		ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	}
+	// Focus the fixed truncated field over the long heap value; settle its report.
+	ui.advance(bloodbane.rt_click(60.0f32, 93.0f32), metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	let idle = bloodbane.rt_empty()
+	bloodbane.rt_budget_heap_frame(mut ui, idle, mut app, metrics)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+	let blink = bloodbane.rt_move_dt(1000.0f32, 1000.0f32, 0.53f32)
+	bloodbane.rt_budget_heap_frame(mut ui, blink, mut app, metrics)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+	// Hover and press the fixed button over its long heap label.
+	ui.advance(bloodbane.rt_move_dt(60.0f32, 45.0f32, 0.05f32), metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	let hover = bloodbane.rt_move_dt(60.0f32, 45.0f32, 0.05f32)
+	bloodbane.rt_budget_heap_frame(mut ui, hover, mut app, metrics)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+	let press = bloodbane.UiInput {
+		pointer_x: 60.0f32,
+		pointer_y: 45.0f32,
+		pointer_down: true,
+		pointer_pressed: true,
+		dt: 0.02f32,
+	}
+	ui.advance(press, metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	let hold = bloodbane.UiInput {
+		pointer_x: 60.0f32,
+		pointer_y: 45.0f32,
+		pointer_down: true,
+		dt: 0.03f32,
+	}
+	// Settle the field blur report caused by pressing the button before the budget frame.
+	ui.advance(hold, metrics, mut app, bloodbane.rt_heap_budget_view, bloodbane.rt_update)
+	bloodbane.rt_budget_heap_frame(mut ui, hold, mut app, metrics)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+}
+
+test "rejected max_len typing fits zero allocation budget" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp {
+		long_field: bloodbane.rt_heap_text("ABCDEFGHIJKLMNOPQRST", "UVWXYZ0123456789"),
+		long_placeholder: bloodbane.rt_heap_text("placeholder text that is", "over twenty-three bytes"),
+	}
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 200.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_click(60.0f32, 12.0f32), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
+	let typed = bloodbane.rt_heap_text("this typed paste is long", " and must be rejected")
+	let input = bloodbane.UiInput {
+		pointer_x: 1000.0f32,
+		pointer_y: 1000.0f32,
+		typed: typed.clone(),
+	}
+	let events_before = app.events.len()
+	ui.advance(input, metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
+	assert(app.events.len() == events_before)
+	bloodbane.rt_budget_maxlen_frame(mut ui, input, mut app, metrics)
+	assert(app.events.len() == events_before)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+	let idle = bloodbane.rt_empty()
+	bloodbane.rt_budget_maxlen_frame(mut ui, idle, mut app, metrics)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+}
+
+test "rejected max_len typing preserves caret blink selection and dragging" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp { field_text: "Hello", field_max: 5u64 }
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_click(150.0f32, 5.0f32), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_has_rect(rec, 63.0f32, 5.5f32, 2.0f32, 13.0f32, theme.text))
+	// Hide the caret after the half period.
+	ui.advance(bloodbane.rt_move_dt(1000.0f32, 1000.0f32, 0.53f32), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(!bloodbane.rt_has_rect(rec, 63.0f32, 5.5f32, 2.0f32, 13.0f32, theme.text))
+	let before = app.events.len()
+	let reject = bloodbane.UiInput {
+		pointer_x: 1000.0f32,
+		pointer_y: 1000.0f32,
+		typed: "X",
+	}
+	ui.advance(reject, metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	assert(app.events.len() == before)
+	assert(app.field_text == "Hello")
+	assert(!ui.cursor_visible)
+	let rec = bloodbane.rt_paint(ui)
+	assert(!bloodbane.rt_has_rect(rec, 63.0f32, 5.5f32, 2.0f32, 13.0f32, theme.text))
+
+	// Already full value with a selection: rejected typing keeps the selection,
+	// caret, anchor and active drag untouched.
+	let app2 = bloodbane.RtApp { field_text: "Hello", field_max: 3u64 }
+	let ui2: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui2.advance(bloodbane.rt_empty(), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui2.advance(bloodbane.rt_click(12.0f32, 5.0f32), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui2.advance(bloodbane.rt_empty(), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui2.advance(bloodbane.rt_press(12.0f32, 5.0f32), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui2.advance(bloodbane.rt_drag(32.0f32, 5.0f32), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	// One more drag frame settles the pending drag report while keeping the drag active.
+	ui2.advance(bloodbane.rt_drag(32.0f32, 5.0f32), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	let rec2 = bloodbane.rt_paint(ui2)
+	assert(bloodbane.rt_has_rect(rec2, 12.0f32, 5.5f32, 20.0f32, 13.0f32, theme.selection))
+	assert(bloodbane.rt_has_rect(rec2, 33.0f32, 5.5f32, 2.0f32, 13.0f32, theme.text))
+	let before2 = app2.events.len()
+	let reject2 = bloodbane.UiInput {
+		pointer_x: 32.0f32,
+		pointer_y: 5.0f32,
+		pointer_down: true,
+		typed: "X",
+	}
+	ui2.advance(reject2, metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	assert(app2.events.len() == before2)
+	assert(app2.field_text == "Hello")
+	assert(ui2.nodes[1u64].state.dragging)
+	assert(ui2.nodes[1u64].state.caret == 2u64)
+	assert(ui2.nodes[1u64].state.anchor == 0u64)
+	let rec2 = bloodbane.rt_paint(ui2)
+	assert(bloodbane.rt_has_rect(rec2, 12.0f32, 5.5f32, 20.0f32, 13.0f32, theme.selection))
+	assert(bloodbane.rt_has_rect(rec2, 33.0f32, 5.5f32, 2.0f32, 13.0f32, theme.text))
+}
+
+test "paste applies multiple codepoints once and respects max_len" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp { field_text: "ab" }
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_click(150.0f32, 5.0f32), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	let before = app.events.len()
+	ui.advance(bloodbane.rt_type("CDEFG"), metrics, mut app, bloodbane.rt_field_view, bloodbane.rt_update)
+	assert(app.events.len() == before + 1u64)
+	let last = app.events.len() - 1u64
+	assert(app.events[last].text == "abCDEFG")
+	assert(app.events[last].caret == 7u64)
+	assert(app.events[last].anchor == 7u64)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "abCDEFG") is .Some)
+
+	// Multibyte paste into a max_len field keeps only the codepoints that fit.
+	let app2 = bloodbane.RtApp { field_text: "x", field_max: 4u64 }
+	let ui2: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui2.advance(bloodbane.rt_empty(), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui2.advance(bloodbane.rt_click(150.0f32, 5.0f32), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	ui2.advance(bloodbane.rt_empty(), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	let before2 = app2.events.len()
+	ui2.advance(bloodbane.rt_type("é🚀ABC"), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	assert(app2.events.len() == before2 + 1u64)
+	let last2 = app2.events.len() - 1u64
+	assert(app2.events[last2].text == "xé🚀A")
+	assert(app2.events[last2].caret == 4u64)
+	assert(app2.field_text == "xé🚀A")
+	let rec2 = bloodbane.rt_paint(ui2)
+	assert(bloodbane.rt_text_index(rec2, "xé🚀A") is .Some)
+	// A further paste when max_len is reached is rejected without an event.
+	let before3 = app2.events.len()
+	ui2.advance(bloodbane.rt_type("ZZ"), metrics, mut app2, bloodbane.rt_field_view, bloodbane.rt_update)
+	assert(app2.events.len() == before3)
+	assert(app2.field_text == "xé🚀A")
+}
+
+priv fn bloodbane.rt_trunc_scale_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	let label_w = if app.width_flag {
+		bloodbane.Dimension.Fixed(220.0f32)
+	} else {
+		bloodbane.Dimension.Fixed(60.0f32)
+	}
+	let label_size = if app.label_changed { 20.0f32 } else { 10.0f32 }
+	ui.label(
+		app.field_text,
+		size: label_size,
+		width: label_w,
+		height: bloodbane.Dimension.Fixed(24.0f32),
+	)
+	let field_w = if app.width_flag {
+		bloodbane.Dimension.Fixed(240.0f32)
+	} else {
+		bloodbane.Dimension.Fixed(120.0f32)
+	}
+	ui.field_with(
+		"(empty)",
+		app.field_text,
+		font_size: 10.0f32,
+		width: field_w,
+		height: bloodbane.Dimension.Fixed(24.0f32),
+	) { move ev => bloodbane.RtMsg.Field(ev) }
+}
+
+test "cached label and field truncation refreshes on text width size and epoch changes" {
+	let theme = bloodbane.Theme.dark()
+	let metrics10 = bloodbane.RtScaleMetrics { char_w: 10.0f32 }
+	let metrics20 = bloodbane.RtScaleMetrics { char_w: 20.0f32 }
+	let app = bloodbane.RtApp { field_text: "abcdefghij" }
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 400.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics10, mut app, bloodbane.rt_trunc_scale_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "abcde…") is .Some)
+	assert(bloodbane.rt_text_index(rec, "abcdefgh…") is .Some)
+	// Text change refreshes the cache to the shorter untruncated text.
+	app.field_text = "short"
+	ui.advance(bloodbane.rt_empty(), metrics10, mut app, bloodbane.rt_trunc_scale_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "short") is .Some)
+	assert(bloodbane.rt_text_index(rec, "abcde…") is .None)
+	assert(bloodbane.rt_text_index(rec, "abcdefgh…") is .None)
+	// Size change re-truncates the label at the larger font size.
+	app.field_text = "abcdefghij"
+	app.label_changed = true
+	ui.advance(bloodbane.rt_empty(), metrics10, mut app, bloodbane.rt_trunc_scale_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "ab…") is .Some)
+	assert(bloodbane.rt_text_index(rec, "abcdefgh…") is .Some)
+	// Width change makes both nodes fit the full value.
+	app.label_changed = false
+	app.width_flag = true
+	ui.advance(bloodbane.rt_empty(), metrics10, mut app, bloodbane.rt_trunc_scale_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "abcdefghij") is .Some)
+	assert(bloodbane.rt_text_index(rec, "ab…") is .None)
+	assert(bloodbane.rt_text_index(rec, "abcdefgh…") is .None)
+	// Metrics epoch change invalidates cached fitting even for fixed-size nodes.
+	app.width_flag = false
+	let epoch_input = bloodbane.UiInput {
+		pointer_x: 1000.0f32,
+		pointer_y: 1000.0f32,
+		metrics_epoch: 1u64,
+	}
+	ui.advance(epoch_input, metrics20, mut app, bloodbane.rt_trunc_scale_view, bloodbane.rt_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "ab…") is .Some)
+	assert(bloodbane.rt_text_index(rec, "abc…") is .Some)
+}
+
+priv fn bloodbane.rt_trunc_lag_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	let _ = app
+	ui.button(
+		"Change",
+		bloodbane.RtMsg.ClickA,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(24.0f32),
+	)
+	ui.label(
+		app.field_text,
+		width: bloodbane.Dimension.Fixed(60.0f32),
+		height: bloodbane.Dimension.Fixed(24.0f32),
+	)
+}
+
+priv fn bloodbane.rt_trunc_lag_update(mut app: bloodbane.RtApp, move msg: bloodbane.RtMsg) {
+	match msg {
+		bloodbane.RtMsg.ClickA => { app.field_text = "new" },
+		_ => {},
+	}
+}
+
+test "cached truncation paints old text on the update frame and refreshes next frame" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp {
+		field_text: bloodbane.rt_heap_text("abcdefghijklmnopqrst", "uvwxyz"),
+	}
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_trunc_lag_view, bloodbane.rt_trunc_lag_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "abcde…") is .Some)
+	// Clicking changes app state in update; this frame still paints the old tree.
+	ui.advance(bloodbane.rt_click(50.0f32, 12.0f32), metrics, mut app, bloodbane.rt_trunc_lag_view, bloodbane.rt_trunc_lag_update)
+	assert(app.field_text == "new")
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "abcde…") is .Some)
+	assert(bloodbane.rt_text_index(rec, "new") is .None)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_trunc_lag_view, bloodbane.rt_trunc_lag_update)
+	let rec = bloodbane.rt_paint(ui)
+	assert(bloodbane.rt_text_index(rec, "new") is .Some)
+	assert(bloodbane.rt_text_index(rec, "abcde…") is .None)
+}
+
+priv fn bloodbane.rt_index_of_path(nodes: Vec<Node>, path: u64) -> u64 {
+	for i in 0..nodes.len() {
+		if nodes[i].path == path {
+			return i
+		}
+	}
+	NODE_NONE
+}
+
+priv fn bloodbane.rt_clean_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	let text = if app.label_changed { "much longer label" } else { "short" }
+	ui.label(text)
+	if app.show_extra {
+		ui.label("extra")
+	}
+}
+
+test "clean frames skip layout traversal and invalidate on resize nodes children and epoch" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp {}
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 200.0f32, 120.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	let s0 = bloodbane.Ui.stats(ui)
+	let s0_copy = s0
+	assert(s0_copy == s0)
+	assert(s0.layout_passes == 1u64)
+	assert(s0.nodes_measured == 2u64)
+	assert(s0.hit_visits == 0u32)
+	assert(ui.field_walks == 0u64)
+	// Identical rebuild: clean frame does zero layout work and no tree traversal.
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 0u64)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+	assert(bloodbane.Ui.stats(ui).nodes_created == 0u64)
+	assert(bloodbane.Ui.stats(ui).hit_visits == 0u32)
+	assert(ui.field_walks == 0u64)
+	// Auto label text change dirties layout.
+	app.label_changed = true
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	let s1 = bloodbane.Ui.stats(ui)
+	assert(s1.layout_passes == 1u64)
+	assert(s1.nodes_measured == 2u64)
+	assert(s1.text_measures == 1u64)
+	// Adding a child creates a node and dirties layout.
+	app.show_extra = true
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	let s2 = bloodbane.Ui.stats(ui)
+	assert(s2.nodes_created == 1u64)
+	assert(s2.nodes == 3u64)
+	assert(s2.layout_passes == 1u64)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 0u64)
+	// Removing a child changes child count and dirties layout.
+	app.show_extra = false
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	assert(bloodbane.Ui.stats(ui).layout_passes == 1u64)
+	// Resize dirties layout and rearranges without remeasuring text.
+	ui.resize(320.0f32, 200.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	let s3 = bloodbane.Ui.stats(ui)
+	assert(s3.layout_passes == 1u64)
+	assert(s3.nodes_measured == 0u64)
+	assert(s3.nodes_arranged == 2u64)
+	assert(s3.text_measures == 0u64)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 0u64)
+	// Metrics epoch invalidates auto-sized labels (including the auto widths).
+	let epoch_input = bloodbane.UiInput {
+		pointer_x: 1000.0f32,
+		pointer_y: 1000.0f32,
+		metrics_epoch: 1u64,
+	}
+	ui.advance(epoch_input, metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	let s4 = bloodbane.Ui.stats(ui)
+	assert(s4.layout_passes == 1u64)
+	assert(s4.nodes_measured == 2u64)
+	assert(s4.text_measures == 1u64)
+	ui.advance(epoch_input, metrics, mut app, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 0u64)
+	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))
+}
+
+priv fn bloodbane.rt_empty_label_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	let _ = app
+	ui.label("")
+}
+
+test "empty auto label keeps font line height and remeasures on epoch change" {
+	let theme = bloodbane.Theme.dark()
+	let app = bloodbane.RtApp {}
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 100.0f32, 50.0f32)
+	let m0 = bloodbane.TestMetrics { center_ratio: 0.5f32 }
+	ui.advance(bloodbane.rt_empty(), m0, mut app, bloodbane.rt_empty_label_view, bloodbane.rt_update)
+	assert(bloodbane.rt_near(ui.nodes[1u64].rel_rect.h, 13.0f32))
+	let m1 = bloodbane.TestMetrics { center_ratio: 1.0f32 }
+	let epoch_input = bloodbane.UiInput {
+		pointer_x: 1000.0f32,
+		pointer_y: 1000.0f32,
+		metrics_epoch: 1u64,
+	}
+	ui.advance(epoch_input, m1, mut app, bloodbane.rt_empty_label_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 1u64)
+	let s = bloodbane.Ui.stats(ui)
+	assert(s.layout_passes == 1u64)
+	assert(s.nodes_measured == 2u64)
+	assert(s.text_measures == 0u64)
+	assert(bloodbane.rt_near(ui.nodes[1u64].rel_rect.h, 26.0f32))
+	ui.advance(epoch_input, m1, mut app, bloodbane.rt_empty_label_view, bloodbane.rt_update)
+	assert(ui.layout_scans == 0u64)
+}
+
+test "hit visits count interactive nodes and skip trees without controls or fields" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp {}
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 200.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_stats_view, bloodbane.rt_update)
+	// First frame: no retained tree to hit yet; built tree has one field (two field passes).
+	assert(bloodbane.Ui.stats(ui).hit_visits == 0u32)
+	assert(ui.field_walks == 2u64)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_stats_view, bloodbane.rt_update)
+	// Two interactive nodes (button + field) are visited even though pointer misses.
+	assert(bloodbane.Ui.stats(ui).hit_visits == 2u32)
+	assert(ui.field_walks == 2u64)
+	// Same pointer and unchanged retained geometry reuse the cached hit target.
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_stats_view, bloodbane.rt_update)
+	assert(bloodbane.Ui.stats(ui).hit_visits == 0u32)
+	// Moving the pointer runs the hit walk again.
+	ui.advance(bloodbane.rt_move(500.0f32, 500.0f32), metrics, mut app, bloodbane.rt_stats_view, bloodbane.rt_update)
+	assert(bloodbane.Ui.stats(ui).hit_visits == 2u32)
+	let plain: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 200.0f32, 120.0f32)
+	let app2 = bloodbane.RtApp {}
+	plain.advance(bloodbane.rt_empty(), metrics, mut app2, bloodbane.rt_clean_view, bloodbane.rt_update)
+	plain.advance(bloodbane.rt_empty(), metrics, mut app2, bloodbane.rt_clean_view, bloodbane.rt_update)
+	assert(bloodbane.Ui.stats(plain).hit_visits == 0u32)
+	assert(plain.field_walks == 0u64)
+}
+
+priv fn bloodbane.rt_captured_field_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	let row_key = "row-alpha"
+	ui.field_with(
+		"(empty)",
+		app.field_text,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(24.0f32),
+	) { move ev => bloodbane.RtMsg.RowField(row_key.clone(), ev) }
+}
+
+test "capturing field closure passes captured row key with FieldEvent" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp { field_text: "abc" }
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_captured_field_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_click(27.0f32, 5.0f32), metrics, mut app, bloodbane.rt_captured_field_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_captured_field_view, bloodbane.rt_update)
+	assert(app.row_keys.len() == 1u64)
+	assert(app.row_keys[0u64] == "row-alpha")
+	assert(app.row_events[0u64].focused)
+	assert(app.row_events[0u64].caret == 2u64)
+	assert(app.row_events[0u64].text == "abc")
+	ui.advance(bloodbane.rt_type("X"), metrics, mut app, bloodbane.rt_captured_field_view, bloodbane.rt_update)
+	assert(app.row_keys.len() == 2u64)
+	assert(app.row_keys[1u64] == "row-alpha")
+	assert(app.row_events[1u64].focused)
+	assert(app.row_events[1u64].text == "abXc")
+	assert(app.row_events[1u64].caret == 3u64)
+}
+
+priv fn bloodbane.rt_field_default_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	ui.field("(empty)", app.field_text) { move ev => bloodbane.RtMsg.Field(ev) }
+}
+
+test "Ui.field convenience wrapper uses default options and emits events" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let app = bloodbane.RtApp {}
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 300.0f32, 100.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_field_default_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_tab(), metrics, mut app, bloodbane.rt_field_default_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_field_default_view, bloodbane.rt_update)
+	assert(app.events.len() == 1u64)
+	assert(app.events[0u64].focused)
+	ui.advance(bloodbane.rt_type("Q"), metrics, mut app, bloodbane.rt_field_default_view, bloodbane.rt_update)
+	assert(app.field_text == "Q")
+	assert(app.events.len() == 2u64)
+	assert(app.events[1u64].text == "Q")
+	assert(app.events[1u64].focused)
+}
+
+priv fn bloodbane.rt_large_tag_view(app: bloodbane.RtApp, mut ui: bloodbane.Ui<bloodbane.RtMsg>) {
+	let n = app.row_count
+	for i in 0..n {
+		let id = if app.rows_reversed { n - 1u64 - i } else { i }
+		ui.tag(id) { mut ui =>
+			ui.field_with(
+				"(empty)",
+				"hello",
+				width: bloodbane.Dimension.Fixed(160.0f32),
+				height: bloodbane.Dimension.Fixed(24.0f32),
+			) { move ev => bloodbane.RtMsg.Field(ev) }
+		}
+	}
+}
+
+test "large reverse tagged reorder matches in O(n log n) and preserves paths and state" {
+	let theme = bloodbane.Theme.dark()
+	let metrics = bloodbane.TestMetrics {}
+	let n = 320u64
+	let app = bloodbane.RtApp { row_count: n }
+	let ui: bloodbane.Ui<bloodbane.RtMsg> = bloodbane.Ui.new(theme, 200.0f32, n.to_f32() * 24.0f32 + 10.0f32)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_large_tag_view, bloodbane.rt_update)
+	assert(bloodbane.Ui.stats(ui).nodes == n + 1u64)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_large_tag_view, bloodbane.rt_update)
+	assert(ui.match_scans == 0u64)
+	let s_steady = bloodbane.Ui.stats(ui)
+	assert(s_steady.nodes_created == 0u64)
+	assert(s_steady.layout_passes == 0u64)
+	assert(ui.layout_scans == 0u64)
+	// Focus row id 20 and place its caret at the end.
+	ui.advance(bloodbane.rt_click(100.0f32, 20.0f32 * 24.0f32 + 12.0f32), metrics, mut app, bloodbane.rt_large_tag_view, bloodbane.rt_update)
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_large_tag_view, bloodbane.rt_update)
+	let root_path = NODE_ROOT_PATH
+	let path20 = node_path_child(node_path_tag(root_path, 20u64), 0u64)
+	let idx20 = bloodbane.rt_index_of_path(ui.nodes, path20)
+	assert(idx20 != NODE_NONE)
+	assert(ui.nodes[idx20].state.caret == 5u64)
+	// Reverse the tag order: every node must be reused via the sorted fallback index.
+	app.rows_reversed = true
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_large_tag_view, bloodbane.rt_update)
+	let s_rev = bloodbane.Ui.stats(ui)
+	assert(s_rev.nodes_created == 0u64)
+	assert(s_rev.nodes_reused == n + 1u64)
+	assert(s_rev.layout_passes == 1u64)
+	assert(ui.match_scans > 0u64)
+	assert(ui.match_scans < 12000u64)
+	let idx20_after = bloodbane.rt_index_of_path(ui.nodes, path20)
+	assert(idx20_after != NODE_NONE)
+	assert(ui.nodes[idx20_after].state.caret == 5u64)
+	let expected_y = (n - 1u64 - 20u64).to_f32() * 24.0f32
+	assert(bloodbane.rt_near(ui.nodes[idx20_after].rel_rect.y, expected_y))
+	let path0 = node_path_child(node_path_tag(root_path, 0u64), 0u64)
+	let idx0 = bloodbane.rt_index_of_path(ui.nodes, path0)
+	assert(idx0 != NODE_NONE)
+	assert(bloodbane.rt_near(ui.nodes[idx0].rel_rect.y, (n - 1u64).to_f32() * 24.0f32))
+	let path_last = node_path_child(node_path_tag(root_path, n - 1u64), 0u64)
+	let idx_last = bloodbane.rt_index_of_path(ui.nodes, path_last)
+	assert(idx_last != NODE_NONE)
+	assert(bloodbane.rt_near(ui.nodes[idx_last].rel_rect.y, 0.0f32))
+	// The reversed order is now static: next frame uses the O(1) cursor fast path.
+	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_large_tag_view, bloodbane.rt_update)
+	assert(ui.match_scans == 0u64)
+	assert(ui.layout_scans == 0u64)
+	assert(bloodbane.Ui.stats(ui).nodes_created == 0u64)
 }

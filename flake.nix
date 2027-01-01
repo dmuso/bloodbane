@@ -1,5 +1,5 @@
 {
-  description = "Bloodbane immediate-mode UI workspace (Blood 0.0.29 + Bloody/OrcBlood/Bloodshot demos)";
+  description = "Bloodbane declarative view framework workspace (Blood 0.0.29 + Bloody/OrcBlood/Bloodshot demos)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

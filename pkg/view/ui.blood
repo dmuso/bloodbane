@@ -6,7 +6,7 @@ namespace bloodbane
 //
 // Public lifecycle:
 // - `bloodbane.Ui.new(theme, width, height)`
-// - `ui.resize(width, height)` marks the root for rearrange on the next advance
+// - `ui.resize(width, height)` marks layout dirty so the next advance rearranges
 // - `ui.advance(input, metrics, mut app, view, update)` runs one view pass
 // - `ui.paint(mut painter)` paints the retained tree read-only
 // - `ui.stats()` returns the last advance's counters
@@ -45,6 +45,24 @@ pub struct bloodbane.Ui<M> {
 	priv press_target: u64 = NODE_NONE
 	priv release_target: u64 = NODE_NONE
 	priv frame_blink_reset: bool = false
+	priv layout_dirty: bool = true
+	priv layout_scans: u64 = 0u64
+	priv match_index: Vec<MatchIndexEntry> = []
+	priv match_index_tmp: Vec<MatchIndexEntry> = []
+	priv match_index_start: Vec<u64> = []
+	priv match_index_end: Vec<u64> = []
+	priv match_scans: u64 = 0u64
+	priv hit_valid: bool = false
+	priv hit_x: f32 = 0.0f32
+	priv hit_y: f32 = 0.0f32
+	priv hit_path: u64 = NODE_NONE
+	priv tree_has_interactive: bool = false
+	priv next_has_interactive: bool = false
+	priv next_has_fields: bool = false
+	priv focus_idx: u64 = NODE_NONE
+	priv next_focus_idx: u64 = NODE_NONE
+	priv next_drag_idx: u64 = NODE_NONE
+	priv field_walks: u64 = 0u64
 }
 
 /// Creates a UI with the given theme and logical root bounds.
@@ -55,16 +73,14 @@ pub fn bloodbane.Ui.new<M>(theme: bloodbane.Theme, width: f32, height: f32) -> b
 	}
 }
 
-/// Resizes the logical root bounds. Marks the root for arrange on the next
-/// `advance`; a zero-change call is a no-op.
+/// Resizes the logical root bounds. Marks layout dirty so the next `advance`
+/// rearranges; a zero-change call is a no-op.
 pub fn bloodbane.Ui.resize<M>(mut ui: bloodbane.Ui<M>, width: f32, height: f32) {
 	let w = nonneg(width)
 	let h = nonneg(height)
 	if w != ui.bounds.w || h != ui.bounds.h {
 		ui.bounds = rect_new(0.0f32, 0.0f32, w, h)
-		if ui.nodes.len() > 0u64 {
-			ui.nodes[0u64].arrange_dirty = true
-		}
+		ui.layout_dirty = true
 	}
 }
 
@@ -134,8 +150,9 @@ pub fn bloodbane.Ui.label<M>(
 	text: str,
 	opts: bloodbane.LabelOpts = bloodbane.LabelOpts {},
 ) {
-	let node = node_label(text, opts, ui.theme)
-	let _idx = runtime_append_node(mut ui, move node)
+	let node = node_label("", opts, ui.theme)
+	let idx = runtime_append_node(mut ui, move node)
+	runtime_apply_label_text(mut ui, idx, text)
 }
 
 /// Declares a button that pushes `on_click` when activated.
@@ -145,12 +162,13 @@ pub fn bloodbane.Ui.button<M: std.Storable>(
 	move on_click: M,
 	opts: bloodbane.ButtonOpts = bloodbane.ButtonOpts {},
 ) {
-	let node = node_button(label, opts, ui.theme)
+	let node = node_button("", opts, ui.theme)
 	let idx = runtime_append_node(mut ui, move node)
+	runtime_apply_button_label(mut ui, idx, label)
 	let clicked = runtime_button_visit(mut ui, idx)
 	if clicked {
 		ui.msgs.push(move on_click)
-		ui.stats.messages += 1u64
+		ui.stats.messages += 1u32
 	}
 }
 
@@ -163,12 +181,13 @@ pub fn bloodbane.Ui.toggle<M: std.Storable>(
 	move on_click: M,
 	opts: bloodbane.ButtonOpts = bloodbane.ButtonOpts {},
 ) {
-	let node = node_toggle(label, on, opts, ui.theme)
+	let node = node_toggle("", on, opts, ui.theme)
 	let idx = runtime_append_node(mut ui, move node)
+	runtime_apply_toggle_label(mut ui, idx, label)
 	let clicked = runtime_button_visit(mut ui, idx)
 	if clicked {
 		ui.msgs.push(move on_click)
-		ui.stats.messages += 1u64
+		ui.stats.messages += 1u32
 	}
 }
 
@@ -193,8 +212,9 @@ pub fn bloodbane.Ui.field_with<M: std.Storable>(
 	opts: bloodbane.FieldOpts,
 	on_event: |move bloodbane.FieldEvent| -> M,
 ) {
-	let node = node_field(placeholder, value, opts, ui.theme)
+	let node = node_field("", "", opts, ui.theme)
 	let idx = runtime_append_node(mut ui, move node)
+	runtime_apply_field_texts(mut ui, idx, value, placeholder)
 	runtime_field_visit(mut ui, idx, on_event)
 }
 

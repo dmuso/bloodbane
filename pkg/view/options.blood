@@ -249,6 +249,10 @@ pub struct bloodbane.UiInput {
 }
 
 /// Input with no pointer, keyboard or text activity.
+///
+/// The pointer defaults to `(0, 0)` and is still hit-tested for hover; callers
+/// that want idle frames without hover should park the pointer off-screen (for
+/// example beyond the root bounds).
 pub fn bloodbane.UiInput.empty() -> bloodbane.UiInput {
 	bloodbane.UiInput {}
 }
@@ -268,8 +272,10 @@ pub struct bloodbane.FieldEvent {
 /// `nodes` is the built node count; `nodes_reused`/`nodes_created` partition it
 /// for reconciled nodes. `layout_passes` is `0` or `1`; `nodes_measured`,
 /// `nodes_arranged` and `text_measures` count layout work. `hit_visits` counts
-/// pre-view pointer hit tests and `messages` counts emitted messages.
-@derive(std.Eq, std.Show)
+/// pre-view pointer hit tests and `messages` counts emitted messages. All
+/// counters are 64-bit per-frame counts except `hit_visits` and `messages`,
+/// which are 32-bit per-frame counts so `UiStats` stays `Copy` within 64 bytes.
+@derive(Copy, std.Eq, std.Show)
 pub struct bloodbane.UiStats {
 	pub nodes: u64 = 0u64
 	pub nodes_reused: u64 = 0u64
@@ -278,6 +284,6 @@ pub struct bloodbane.UiStats {
 	pub nodes_measured: u64 = 0u64
 	pub nodes_arranged: u64 = 0u64
 	pub text_measures: u64 = 0u64
-	pub hit_visits: u64 = 0u64
-	pub messages: u64 = 0u64
+	pub hit_visits: u32 = 0u32
+	pub messages: u32 = 0u32
 }

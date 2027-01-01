@@ -150,10 +150,12 @@ priv enum NodeKind {
 /// One node in the retained view arena.
 ///
 /// `rel_rect` is stored relative to the parent's border origin; absolute
-/// positions are accumulated during hit testing and painting. `measure_a`,
-/// `measure_b` and `measure_size` are the resolved metric inputs used by
-/// intrinsic measurement (empty/zero when the corresponding dimensions are
-/// fixed and intrinsic text is irrelevant).
+/// positions are accumulated during hit testing and painting. Widget payload
+/// text lives in `kind` and is measured directly when either dimension is auto.
+/// Paint caches are prepared after layout during `advance`; `paint` only reads
+/// them, so steady frames draw without measuring or allocating. `fit_text`
+/// holds a truncated display string when `fit_truncated` is set; otherwise the
+/// payload text is drawn directly.
 @derive(std.Show)
 priv struct Node {
 	pub kind: NodeKind = NodeKind.Root
@@ -174,13 +176,24 @@ priv struct Node {
 	pub rel_rect: Rect = Rect {}
 	pub intrinsic_w: f32 = 0.0f32
 	pub intrinsic_h: f32 = 0.0f32
-	pub measure_a: str = ""
-	pub measure_b: str = ""
-	pub measure_size: f32 = 0.0f32
 	pub self_dirty: bool = true
 	pub measure_dirty: bool = false
 	pub arrange_dirty: bool = true
 	pub has_dirty_subtree: bool = false
+	pub cache_valid: bool = false
+	pub cache_marks_valid: bool = false
+	pub cache_width: f32 = 0.0f32
+	pub cache_size: f32 = 0.0f32
+	pub cache_pad_x: f32 = 0.0f32
+	pub cache_caret: u64 = 0u64
+	pub cache_anchor: u64 = 0u64
+	pub cache_sel_active: bool = false
+	pub cache_sel_x0: f32 = 0.0f32
+	pub cache_sel_x1: f32 = 0.0f32
+	pub cache_caret_x: f32 = 0.0f32
+	pub fit_text: str = ""
+	pub fit_truncated: bool = false
+	pub fit_w: f32 = 0.0f32
 }
 
 /// One open builder scope: the layout parent node index, the next identity
@@ -237,10 +250,6 @@ priv fn node_tag_hash_str(key: str) -> u64 {
 	h
 }
 
-priv fn node_nonneg(v: f32) -> f32 {
-	if v.is_finite() && v > 0.0f32 { v } else { 0.0f32 }
-}
-
 priv fn node_dim_auto(dim: bloodbane.Dimension) -> bool {
 	match dim {
 		bloodbane.Dimension.Auto => true,
@@ -264,8 +273,8 @@ priv fn node_font_size(requested: f32, theme: bloodbane.Theme) -> f32 {
 
 priv fn node_radius(requested: Option<f32>, theme: bloodbane.Theme) -> f32 {
 	match requested {
-		.Some(v) => node_nonneg(v),
-		.None => node_nonneg(theme.radius),
+		.Some(v) => nonneg(v),
+		.None => nonneg(theme.radius),
 	}
 }
 
@@ -452,23 +461,20 @@ priv fn node_label(text: str, opts: bloodbane.LabelOpts, theme: bloodbane.Theme)
 		opts.max_height,
 		opts.align_self,
 	)
-	let auto = node_auto_dims(style)
-	let measure_a = if auto { text.clone() } else { "" }
-	let measure_size = if auto { size } else { 0.0f32 }
 	let kind = NodeKind.Label {
 		text: text.clone(),
 		size: size,
 		color: color,
 		align: opts.align,
 	}
-	Node { kind: kind, style: style, measure_a: measure_a, measure_size: measure_size, ..Node {} }
+	Node { kind: kind, style: style, ..Node {} }
 }
 
 /// Button node with theme-resolved font size, radius and horizontal padding.
 priv fn node_button(label: str, opts: bloodbane.ButtonOpts, theme: bloodbane.Theme) -> Node {
 	let font_size = node_font_size(opts.font_size, theme)
 	let radius = node_radius(opts.radius, theme)
-	let pad_x = node_nonneg(theme.field_pad_x)
+	let pad_x = nonneg(theme.field_pad_x)
 	let style = node_leaf_style(
 		opts.width,
 		opts.height,
@@ -482,9 +488,6 @@ priv fn node_button(label: str, opts: bloodbane.ButtonOpts, theme: bloodbane.The
 		opts.max_height,
 		opts.align_self,
 	)
-	let auto = node_auto_dims(style)
-	let measure_a = if auto { label.clone() } else { "" }
-	let measure_size = if auto { font_size } else { 0.0f32 }
 	let kind = NodeKind.Button {
 		label: label.clone(),
 		kind: opts.kind,
@@ -494,7 +497,7 @@ priv fn node_button(label: str, opts: bloodbane.ButtonOpts, theme: bloodbane.The
 		enabled: opts.enabled,
 		active: false,
 	}
-	Node { kind: kind, style: style, measure_a: measure_a, measure_size: measure_size, ..Node {} }
+	Node { kind: kind, style: style, ..Node {} }
 }
 
 /// Toggle node: a button whose active fill follows `active`.
@@ -506,7 +509,7 @@ priv fn node_toggle(
 ) -> Node {
 	let font_size = node_font_size(opts.font_size, theme)
 	let radius = node_radius(opts.radius, theme)
-	let pad_x = node_nonneg(theme.field_pad_x)
+	let pad_x = nonneg(theme.field_pad_x)
 	let style = node_leaf_style(
 		opts.width,
 		opts.height,
@@ -520,9 +523,6 @@ priv fn node_toggle(
 		opts.max_height,
 		opts.align_self,
 	)
-	let auto = node_auto_dims(style)
-	let measure_a = if auto { label.clone() } else { "" }
-	let measure_size = if auto { font_size } else { 0.0f32 }
 	let kind = NodeKind.Toggle {
 		label: label.clone(),
 		kind: opts.kind,
@@ -532,7 +532,7 @@ priv fn node_toggle(
 		enabled: opts.enabled,
 		active: active,
 	}
-	Node { kind: kind, style: style, measure_a: measure_a, measure_size: measure_size, ..Node {} }
+	Node { kind: kind, style: style, ..Node {} }
 }
 
 /// Single-line field node with theme-resolved font size, radius and padding.
@@ -544,7 +544,7 @@ priv fn node_field(
 ) -> Node {
 	let font_size = node_font_size(opts.font_size, theme)
 	let radius = node_radius(opts.radius, theme)
-	let pad_x = node_nonneg(theme.field_pad_x)
+	let pad_x = nonneg(theme.field_pad_x)
 	let style = node_leaf_style(
 		opts.width,
 		opts.height,
@@ -558,10 +558,6 @@ priv fn node_field(
 		opts.max_height,
 		opts.align_self,
 	)
-	let auto = node_auto_dims(style)
-	let measure_a = if auto { value.clone() } else { "" }
-	let measure_b = if auto { placeholder.clone() } else { "" }
-	let measure_size = if auto { font_size } else { 0.0f32 }
 	let kind = NodeKind.Field {
 		value: value.clone(),
 		placeholder: placeholder.clone(),
@@ -571,7 +567,7 @@ priv fn node_field(
 		max_len: opts.max_len,
 		enabled: opts.enabled,
 	}
-	Node { kind: kind, style: style, measure_a: measure_a, measure_b: measure_b, measure_size: measure_size, ..Node {} }
+	Node { kind: kind, style: style, ..Node {} }
 }
 
 /// Progress-bar node with theme-resolved track/fill colours and radius.
@@ -735,21 +731,67 @@ priv fn node_link_child(mut nodes: Vec<Node>, parent_idx: u64, child_idx: u64) {
 	nodes[parent_idx].child_count = ordinal + 1u64
 }
 
-/// Copies retained interaction state and layout cache from a matched old node
-/// and computes `self_dirty` from layout-input differences (sanitized style,
-/// measure text/size, intrinsic class/padding and layout ordinal).
+/// Paint-cache class: nodes in the same class share the same cached paint
+/// geometry fields; a class change invalidates retained caches.
+priv fn node_paint_class(kind: NodeKind) -> u64 {
+	match kind {
+		NodeKind.Label { .. } => 1u64,
+		NodeKind.Button { .. } | NodeKind.Toggle { .. } => 2u64,
+		NodeKind.Field { .. } => 3u64,
+		_ => 0u64,
+	}
+}
+
+/// Font size used by intrinsic text measurement, or zero for non-text kinds.
+priv fn node_measure_size(kind: NodeKind) -> f32 {
+	match kind {
+		NodeKind.Label { size, .. } => size,
+		NodeKind.Button { font_size, .. } | NodeKind.Toggle { font_size, .. } => font_size,
+		NodeKind.Field { font_size, .. } => font_size,
+		_ => 0.0f32,
+	}
+}
+
+/// True when a widget's payload measure inputs changed while auto-sizing makes
+/// them layout-relevant. Fixed-size widgets stay layout-clean on text edits.
+priv fn node_payload_measure_changed(node: Node, old: Node) -> bool {
+	if !node_auto_dims(node.style) {
+		return false
+	}
+	match node.kind {
+		NodeKind.Label { text, .. } => match old.kind {
+			NodeKind.Label { text: old_text, .. } => text != old_text,
+			_ => false,
+		},
+		NodeKind.Button { label, .. } | NodeKind.Toggle { label, .. } => match old.kind {
+			NodeKind.Button { label: old_label, .. } | NodeKind.Toggle { label: old_label, .. } => label != old_label,
+			_ => false,
+		},
+		NodeKind.Field { value, placeholder, .. } => match old.kind {
+			NodeKind.Field { value: old_value, placeholder: old_placeholder, .. } => {
+				value != old_value || placeholder != old_placeholder
+			},
+			_ => false,
+		},
+		_ => false,
+	}
+}
+
+/// Copies retained interaction state, layout cache and paint-cache metadata
+/// from a matched old node and computes `self_dirty` from layout-input metadata
+/// differences (sanitized style, intrinsic class/padding/font, layout ordinal).
+/// Payload text is compared separately so runtime builders can move unchanged
+/// strings from the old node before deciding dirtiness.
 ///
 /// Call after the node's identity/ordinal have been assigned. Call
 /// `node_retain_children` once the node's children have been linked.
-priv fn node_retain_from(mut node: Node, old: Node) {
+priv fn node_retain_meta(mut node: Node, old: Node) {
 	let style_changed = !flex_style_eq(node.style, old.style)
-	let measure_changed = node.measure_a != old.measure_a
-		|| node.measure_b != old.measure_b
-		|| node.measure_size != old.measure_size
-		|| node_pad_x(node.kind) != node_pad_x(old.kind)
-		|| node_measure_class(node.kind) != node_measure_class(old.kind)
+	let class_changed = node_measure_class(node.kind) != node_measure_class(old.kind)
+	let pad_changed = node_pad_x(node.kind) != node_pad_x(old.kind)
+	let size_changed = node_auto_dims(node.style) && node_measure_size(node.kind) != node_measure_size(old.kind)
 	let ordinal_changed = node.ordinal != old.ordinal
-	let dirty = style_changed || measure_changed || ordinal_changed
+	let dirty = style_changed || class_changed || pad_changed || size_changed || ordinal_changed
 	node.rel_rect = old.rel_rect
 	node.intrinsic_w = old.intrinsic_w
 	node.intrinsic_h = old.intrinsic_h
@@ -763,6 +805,30 @@ priv fn node_retain_from(mut node: Node, old: Node) {
 	node.measure_dirty = false
 	node.arrange_dirty = dirty
 	node.has_dirty_subtree = false
+	let same_paint = node_paint_class(node.kind) == node_paint_class(old.kind)
+	node.cache_valid = old.cache_valid && same_paint
+	node.cache_marks_valid = old.cache_marks_valid && same_paint
+	node.cache_width = old.cache_width
+	node.cache_size = old.cache_size
+	node.cache_pad_x = old.cache_pad_x
+	node.cache_caret = old.cache_caret
+	node.cache_anchor = old.cache_anchor
+	node.cache_sel_active = old.cache_sel_active
+	node.cache_sel_x0 = old.cache_sel_x0
+	node.cache_sel_x1 = old.cache_sel_x1
+	node.cache_caret_x = old.cache_caret_x
+	node.fit_truncated = old.fit_truncated
+	node.fit_w = old.fit_w
+}
+
+/// Full retain for callers that keep both nodes' payload strings in place
+/// (layout tests): metadata retain plus payload text dirtiness when auto-sized.
+priv fn node_retain_from(mut node: Node, old: Node) {
+	node_retain_meta(mut node, old)
+	if node_payload_measure_changed(node, old) {
+		node.self_dirty = true
+		node.arrange_dirty = true
+	}
 }
 
 /// Marks a matched node dirty when its layout child count changed; per-child
