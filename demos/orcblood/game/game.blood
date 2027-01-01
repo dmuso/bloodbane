@@ -1,14 +1,14 @@
 /// Bloodbane UI demo for ORC BLOOD.
 ///
 /// The game steps the shared Bloodbane scripted timeline every 5 ticks (12 fps at OrcBlood's 60 Hz)
-/// and paints the demo through `bloodbane_orcblood.OrcWordsPainter`, which records into `kit.Words`.
+/// and paints the demo through `bloodbane_orcblood.UiPainter`, which records into `kit.Words`.
 namespace game
 
 const TICKS_PER_FRAME: u32 = 5u32
-const DEMO_UNIT: f32 = 3.6f32
 
 pub struct Play {
 	demo: bloodbane_demo.Demo
+	ui: bloodbane.Ui<bloodbane_demo.Msg>
 	ticks: u32 = 0u32
 }
 
@@ -25,8 +25,14 @@ impl kit.Game for Play {
 	fn start(seed: u64, level: u32) -> Self {
 		let _ = seed
 		let _ = level
+		let ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+			bloodbane.Theme.dark(),
+			bloodbane_demo.DEMO_WIDTH,
+			bloodbane_demo.DEMO_HEIGHT,
+		)
 		Play {
 			demo: bloodbane_demo.demo_new(),
+			ui: ui,
 			ticks: 0u32,
 		}
 	}
@@ -38,15 +44,17 @@ impl kit.Game for Play {
 		if g.ticks % TICKS_PER_FRAME == 0u32 {
 			let frame = (g.ticks / TICKS_PER_FRAME).to_u64()
 			if frame < bloodbane_demo.DEMO_FRAMES {
-				let metrics = bloodbane_orcblood.orc_metrics(DEMO_UNIT)
-				bloodbane_demo.demo_step(mut g.demo, metrics, frame)
+				let unit = bloodbane_orcblood.unit_for(bloodbane_demo.DEMO_WIDTH, bloodbane_demo.DEMO_HEIGHT)
+				let metrics = bloodbane_orcblood.metrics(unit)
+				bloodbane_demo.demo_step(mut g.demo, mut g.ui, metrics, frame)
 			}
 		}
 	}
 
 	fn draw(g: Self, mut p: kit.Picture) {
-		let painter = bloodbane_orcblood.words_painter(kit.Words.new(), DEMO_UNIT)
-		bloodbane_demo.demo_paint(mut painter, g.demo)
+		let unit = bloodbane_orcblood.unit_for(bloodbane_demo.DEMO_WIDTH, bloodbane_demo.DEMO_HEIGHT)
+		let painter = bloodbane_orcblood.painter(kit.Words.new(), unit)
+		g.ui.paint(mut painter)
 		p.words = painter.words
 	}
 

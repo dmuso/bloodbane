@@ -2,7 +2,7 @@
 ///
 /// Recomputes the shared deterministic Bloodbane timeline for the requested frame, records the
 /// component paint commands through `bloodbane_bloodshot`, and replays them into a 640x360 stage.
-namespace bloodshot.bloodbane_demo
+namespace bloodbane_bloodshot_demo
 
 @derive(Copy)
 pub struct DemoRig {}
@@ -10,32 +10,41 @@ pub struct DemoRig {}
 impl bloodshot.Painter for DemoRig {
 	fn draw(r: DemoRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
 		let _ = r
-		let metrics = bloodshot.bloodbane_adapter.new_recorder()
-		let demo = bloodbane_demo.demo_new()
 		let last = if sample.frame >= bloodbane_demo.DEMO_FRAMES {
 			bloodbane_demo.DEMO_FRAMES - 1u64
 		} else {
 			sample.frame
 		}
+		let demo = bloodbane_demo.demo_new()
+		let blood_ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+			bloodbane.Theme.dark(),
+			bloodbane_demo.DEMO_WIDTH,
+			bloodbane_demo.DEMO_HEIGHT,
+		)
+		let rec = bloodbane_bloodshot.recorder()
 		for frame in 0u64..(last + 1u64) {
-			bloodbane_demo.demo_step(mut demo, metrics, frame)
+			bloodbane_demo.demo_step(mut demo, mut blood_ui, rec, frame)
 		}
-		let rec = bloodshot.bloodbane_adapter.new_recorder()
-		bloodbane_demo.demo_paint(mut rec, demo)
+		blood_ui.paint(mut rec)
 		let ink = ui.Color.srgb(9u8, 14u8, 12u8, 1.0)
 		let root_st = v.style(ui.Style { bg: .Some(ink) })
 		v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-			bloodshot.bloodbane_adapter.paint_into(rec, mut v, mut stage)
+			bloodbane_bloodshot.paint_into(rec, mut v, mut stage)
 		}
 	}
 }
 
 priv fn build_scene() -> bloodshot.Scene<DemoRig> {
 	// Fail the film before rendering if the scripted Bloodbane interactions regress.
-	let metrics = bloodshot.bloodbane_adapter.new_recorder()
+	let metrics = bloodbane_bloodshot.recorder()
 	let final_demo = bloodbane_demo.demo_new()
+	let final_blood_ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+		bloodbane.Theme.dark(),
+		bloodbane_demo.DEMO_WIDTH,
+		bloodbane_demo.DEMO_HEIGHT,
+	)
 	for frame in 0u64..bloodbane_demo.DEMO_FRAMES {
-		bloodbane_demo.demo_step(mut final_demo, metrics, frame)
+		bloodbane_demo.demo_step(mut final_demo, mut final_blood_ui, metrics, frame)
 	}
 	assert(bloodbane_demo.demo_verify(final_demo))
 	let duration = bloodshot.sec(6.0)
@@ -65,6 +74,6 @@ priv fn build_scene() -> bloodshot.Scene<DemoRig> {
 
 pub fn main() -> u8 {
 	provide { bloodshot.FilmHost } {
-		bloodshot.run_cli(bloodshot.bloodbane_demo.build_scene())
+		bloodshot.run_cli(bloodbane_bloodshot_demo.build_scene())
 	}
 }

@@ -3,7 +3,7 @@ namespace bloodbane
 // Unicode codepoint text helpers and default text layout algorithms.
 
 /// Number of Unicode codepoints in `text` (the valid caret index range is `0..=text_len`).
-pub fn bloodbane.text_len(text: str) -> u64 {
+priv fn text_len(text: str) -> u64 {
 	let n: u64 = 0u64
 	for _ in text.chars() {
 		n += 1u64
@@ -80,7 +80,7 @@ priv fn text_caret_index_at<M: ?Discard + bloodbane.TextLayout>(
 	if !x.is_finite() || !(x > 0.0f32) || !(size > 0.0f32) || !size.is_finite() {
 		return 0u64
 	}
-	let total = bloodbane.text_len(text)
+	let total = text_len(text)
 	if total == 0u64 {
 		return 0u64
 	}
@@ -119,7 +119,7 @@ priv fn truncate_text<M: ?Discard + bloodbane.TextLayout>(
 	if bloodbane.TextLayout.text_width(metrics, text, size) <= max_width {
 		return text.clone()
 	}
-	let remaining = bloodbane.text_len(text)
+	let remaining = text_len(text)
 	while remaining > 0u64 {
 		let candidate = prefix_text(text, remaining)
 		candidate.push("…")

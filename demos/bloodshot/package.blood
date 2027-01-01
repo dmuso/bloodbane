@@ -1,8 +1,16 @@
-// Source marker: these files are staged into the pinned Bloodshot checkout by
-// scripts/setup-bloodshot.sh and are not part of the root bloodbane package.
 Package {
-	name: "bloodshot_demo_sources"
+	name: "bloodbane_bloodshot_demo"
 	version: "0.1.0"
-	caps: []
-	deps: []
+	entry: "bloodbane_bloodshot_demo.main"
+	caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+	deps: [
+		Dep { name: "bloodbane" }
+		Dep { name: "bloodbane_demo" }
+		Dep { name: "bloodbane_bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+		Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+		Dep { name: "ui", allow_ffi: true }
+	]
+	ffi: .Some { value: Ffi {
+		symbols: ["bloodshot_*"]
+	} }
 }

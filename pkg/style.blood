@@ -1,0 +1,51 @@
+namespace bloodbane
+
+/// Hover tint as a fraction of the text colour mixed into the fill.
+priv const HOVER_MIX: f32 = 0.07f32
+/// Pressed tint as a fraction of the text colour mixed into the fill.
+priv const PRESS_MIX: f32 = 0.14f32
+/// Alpha multiplier applied to a disabled control.
+priv const DISABLED_OPACITY: f32 = 0.45f32
+/// Thickness of the focus ring drawn outside a focused control.
+priv const FOCUS_RING: f32 = 2.0f32
+
+/// Semantic role of a button or toggle.
+///
+/// `Primary` is a call-to-action; `Secondary` is a normal control whose active
+/// state (toggles, selected items) uses the same accent fill as `Primary`.
+@derive(Copy, std.Eq, std.Show)
+pub enum bloodbane.ButtonKind {
+	Primary
+	Secondary
+}
+
+/// Palette tokens for the declarative view widgets.
+///
+/// Widgets resolve their colours, font size, radius and padding from the theme
+/// when nodes are built. Override theme values (or return a modified `Theme`
+/// from one helper) instead of styling per screen.
+@derive(std.Show)
+pub struct bloodbane.Theme {
+	pub background: bloodbane.Color = bloodbane.Color { r: 0.035f32, g: 0.055f32, b: 0.048f32, a: 1.0f32 }
+	pub panel: bloodbane.Color = bloodbane.Color { r: 0.07f32, g: 0.10f32, b: 0.085f32, a: 0.98f32 }
+	pub overlay_panel: bloodbane.Color = bloodbane.Color { r: 0.03f32, g: 0.05f32, b: 0.04f32, a: 0.86f32 }
+	pub control: bloodbane.Color = bloodbane.Color { r: 0.14f32, g: 0.20f32, b: 0.16f32, a: 0.92f32 }
+	pub field: bloodbane.Color = bloodbane.Color { r: 0.12f32, g: 0.17f32, b: 0.14f32, a: 1.0f32 }
+	pub text: bloodbane.Color = bloodbane.Color { r: 0.90f32, g: 0.95f32, b: 0.90f32, a: 1.0f32 }
+	pub muted: bloodbane.Color = bloodbane.Color { r: 0.52f32, g: 0.60f32, b: 0.54f32, a: 1.0f32 }
+	/// Primary button and active-toggle/focused-field fill. Keep it dark enough for `text`.
+	pub accent: bloodbane.Color = bloodbane.Color { r: 0.18f32, g: 0.34f32, b: 0.24f32, a: 1.0f32 }
+	pub focus_ring: bloodbane.Color = bloodbane.Color { r: 0.38f32, g: 0.62f32, b: 0.44f32, a: 1.0f32 }
+	/// Selected-text highlight fill inside focused fields.
+	pub selection: bloodbane.Color = bloodbane.Color { r: 0.24f32, g: 0.44f32, b: 0.33f32, a: 0.90f32 }
+	pub progress_track: bloodbane.Color = bloodbane.Color { r: 0.12f32, g: 0.17f32, b: 0.14f32, a: 1.0f32 }
+	pub progress_fill: bloodbane.Color = bloodbane.Color { r: 0.38f32, g: 0.62f32, b: 0.44f32, a: 1.0f32 }
+	pub radius: f32 = 6.0f32
+	pub font_size: f32 = 13.0f32
+	pub field_pad_x: f32 = 12.0f32
+}
+
+/// Built-in dark theme shared by every Bloodbane screen unless a client overrides it.
+pub fn bloodbane.Theme.dark() -> bloodbane.Theme {
+	bloodbane.Theme {}
+}

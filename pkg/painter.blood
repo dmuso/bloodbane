@@ -1,10 +1,5 @@
 namespace bloodbane
 
-/// Horizontal text alignment passed to `bloodbane.label_aligned`.
-pub const bloodbane.ALIGN_LEFT: u32 = 0u32
-pub const bloodbane.ALIGN_CENTER: u32 = 1u32
-pub const bloodbane.ALIGN_RIGHT: u32 = 2u32
-
 /// Font measurements implemented by the application's font stack.
 ///
 /// `text_width` and `text_center_offset` are the only font primitives an engine
@@ -15,7 +10,7 @@ pub trait bloodbane.TextLayout {
 	/// Width of `text` at `size` in logical units.
 	fn text_width(p: Self, text: str, size: f32) -> f32
 	/// Distance from `text`'s top-left `y` to the vertical centre of its line box at `size`.
-	/// Controls use it to centre labels vertically inside their rect.
+	/// Widgets use it to centre labels vertically inside their rect.
 	fn text_center_offset(p: Self, size: f32) -> f32
 	/// x offset from the text origin of the caret at `index` (clamped to the text length).
 	fn caret_x(p: Self, text: str, size: f32, index: u64) -> f32 {

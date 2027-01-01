@@ -16,7 +16,6 @@ text = readme_path.read_text()
 
 engines = [
     ("bloody", "Bloody", "Bloodbane controls rendered through Bloody's 2D `Draw2D` renderer."),
-    ("orcblood", "OrcBlood", "Bloodbane controls rendered through OrcBlood's headless runner."),
     ("bloodshot", "Bloodshot", "Bloodbane controls rendered through Bloodshot's 2D stage."),
 ]
 

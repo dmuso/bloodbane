@@ -24,17 +24,22 @@ if [[ ! -f "$MARKER" || "$(cat "$MARKER")" != "$BLOODSHOT_SRC" ]]; then
 fi
 
 rm -rf "$STAGE/libs"
+rm -f "$STAGE/src/examples/studies/bloodbane_demo.blood" \
+    "$STAGE/src/examples/studies/bloodbane_adapter.blood"
 mkdir -p \
-    "$STAGE/libs/bloodbane/src" \
+    "$STAGE/libs/bloodbane/pkg" \
     "$STAGE/libs/bloodbane_demo" \
-    "$STAGE/src/examples/studies"
+    "$STAGE/libs/bloodbane_bloodshot" \
+    "$STAGE/libs/bloodbane_bloodshot_demo"
 
 cp "$ROOT/package.blood" "$STAGE/libs/bloodbane/package.blood"
-cp -R "$ROOT/src/." "$STAGE/libs/bloodbane/src/"
+cp "$ROOT/pkg/"*.blood "$STAGE/libs/bloodbane/pkg/"
+cp -R "$ROOT/pkg/view" "$STAGE/libs/bloodbane/pkg/view"
 cp "$ROOT/demos/shared/package.blood" "$STAGE/libs/bloodbane_demo/package.blood"
 cp "$ROOT/demos/shared/demo.blood" "$STAGE/libs/bloodbane_demo/demo.blood"
-cp "$ROOT/demos/bloodshot/adapter.blood" "$STAGE/src/examples/studies/bloodbane_adapter.blood"
-cp "$ROOT/demos/bloodshot/bloodbane_demo.blood" "$STAGE/src/examples/studies/bloodbane_demo.blood"
+cp -R "$ROOT/pkg/adapters/bloodshot/." "$STAGE/libs/bloodbane_bloodshot/"
+cp "$ROOT/demos/bloodshot/package.blood" "$STAGE/libs/bloodbane_bloodshot_demo/package.blood"
+cp "$ROOT/demos/bloodshot/bloodbane_demo.blood" "$STAGE/libs/bloodbane_bloodshot_demo/bloodbane_demo.blood"
 
 python3 - "$STAGE" <<'PY'
 import re
@@ -45,30 +50,18 @@ stage = Path(sys.argv[1])
 
 workspace = stage / "workspace.blood"
 text = workspace.read_text()
-needed = ["libs/bloodbane", "libs/bloodbane_demo"]
-text = re.sub(r',?\s*"libs/bloodbane_bloodshot"', '', text)
-if "libs/bloodbane" not in text:
-    m = re.search(r"members:\s*\[(.*?)\]", text, re.S)
-    if not m:
-        raise SystemExit("setup-bloodshot: workspace.blood has no members list")
-    body = m.group(1).rstrip()
-    additions = "".join(f'\n        "{m}",' for m in needed)
-    new_body = (body + additions).rstrip(",") + "\n    "
-    text = text[:m.start(1)] + new_body + text[m.end(1):]
-workspace.write_text(text)
-
-package = stage / "src" / "package.blood"
-text = package.read_text()
-text = re.sub(r'\n\s*Dep \{ name: "bloodbane_bloodshot" \}', '', text)
-package.write_text(text)
-if 'name: "bloodbane"' not in text.split("deps:", 1)[-1].split("]", 1)[0]:
-    m = re.search(r"deps:\s*\[", text)
-    if not m:
-        raise SystemExit("setup-bloodshot: src/package.blood has no deps list")
-    inserted = (
-        '\n        Dep { name: "bloodbane" }'
-        '\n        Dep { name: "bloodbane_demo" }'
-    )
-    text = text[:m.end()] + inserted + text[m.end():]
-    package.write_text(text)
+needed = [
+    "libs/bloodbane",
+    "libs/bloodbane_demo",
+    "libs/bloodbane_bloodshot",
+    "libs/bloodbane_bloodshot_demo",
+]
+m = re.search(r"members:\s*\[(.*?)\]", text, re.S)
+if not m:
+    raise SystemExit("setup-bloodshot: workspace.blood has no members list")
+entries = re.findall(r'"([^"]+)"', m.group(1))
+entries = [e for e in entries if not e.startswith("libs/bloodbane")]
+entries += needed
+body = "\n" + ",\n".join(f'        "{e}"' for e in entries) + "\n    "
+workspace.write_text(text[:m.start(1)] + body + text[m.end(1):])
 PY

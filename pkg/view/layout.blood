@@ -1,0 +1,201 @@
+namespace bloodbane
+
+// Incremental layout engine over the retained node arena: dirty propagation,
+// measure cache, parent-relative arrangement and a full-recompute test oracle.
+
+/// Marks metric-dependent leaf widgets dirty after a metrics epoch change.
+/// Fixed-size label/button/field nodes do not depend on text metrics and stay clean.
+priv fn layout_invalidate_metrics(mut nodes: Vec<Node>) {
+	for i in 0..nodes.len() {
+		let mark = match nodes[i].kind {
+			NodeKind.Label { .. } => !nodes[i].measure_a.is_empty(),
+			NodeKind.Button { .. } | NodeKind.Toggle { .. } => node_auto_dims(nodes[i].style),
+			NodeKind.Field { .. } => node_auto_dims(nodes[i].style),
+			_ => false,
+		}
+		if mark {
+			nodes[i].self_dirty = true
+			nodes[i].arrange_dirty = true
+		}
+	}
+}
+
+/// Bottom-up dirty propagation. `measure_dirty` covers intrinsic measurement;
+/// `has_dirty_subtree` guides arrange descents. A node rearranges its own
+/// children when it is dirty or when any direct child is dirty (child margin,
+/// basis, flex or intrinsic inputs may have changed).
+priv fn layout_propagate(mut nodes: Vec<Node>, idx: u64) {
+	let self_dirty = nodes[idx].self_dirty
+	let measure_dirty = self_dirty
+	let has_dirty = self_dirty
+	let child_dirty = false
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		let child_self_dirty = nodes[child].self_dirty
+		layout_propagate(mut nodes, child)
+		if nodes[child].measure_dirty {
+			measure_dirty = true
+		}
+		if nodes[child].has_dirty_subtree {
+			has_dirty = true
+		}
+		if child_self_dirty {
+			child_dirty = true
+		}
+		child = nodes[child].next_sibling
+	}
+	nodes[idx].self_dirty = false
+	nodes[idx].measure_dirty = measure_dirty
+	nodes[idx].has_dirty_subtree = has_dirty
+	if self_dirty || child_dirty {
+		nodes[idx].arrange_dirty = true
+	}
+}
+
+/// Post-order measurement of nodes with `measure_dirty`. Children are measured
+/// before their parent; intrinsic changes mark the parent's arrange dirty.
+priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
+	mut nodes: Vec<Node>,
+	idx: u64,
+	metrics: M,
+	mut stats: bloodbane.UiStats,
+) {
+	if !nodes[idx].measure_dirty {
+		return ()
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		if nodes[child].measure_dirty {
+			layout_measure_node(mut nodes, child, metrics, mut stats)
+		}
+		child = nodes[child].next_sibling
+	}
+	let old_w = nodes[idx].intrinsic_w
+	let old_h = nodes[idx].intrinsic_h
+	stats.nodes_measured += 1u64
+	let (w, h) = intrinsic_box(nodes, idx, metrics, mut stats)
+	nodes[idx].intrinsic_w = w
+	nodes[idx].intrinsic_h = h
+	nodes[idx].measure_dirty = false
+	if (w != old_w || h != old_h) && nodes[idx].parent != NODE_NONE {
+		let parent = nodes[idx].parent
+		nodes[parent].arrange_dirty = true
+	}
+}
+
+/// Recursive arrange pass: solves children of dirty nodes only and descends
+/// into dirty branches. Stores parent-relative rects and clears flags when done.
+priv fn layout_arrange_node(
+	mut nodes: Vec<Node>,
+	idx: u64,
+	mut scratch: LayoutScratch,
+	mut stats: bloodbane.UiStats,
+) {
+	if !nodes[idx].arrange_dirty && !nodes[idx].has_dirty_subtree {
+		return ()
+	}
+	if nodes[idx].arrange_dirty {
+		if nodes[idx].child_count > 0u64 {
+			solve_children(mut nodes, idx, mut scratch)
+		}
+		stats.nodes_arranged += 1u64
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		if nodes[child].arrange_dirty || nodes[child].has_dirty_subtree {
+			layout_arrange_node(mut nodes, child, mut scratch, mut stats)
+		}
+		child = nodes[child].next_sibling
+	}
+	nodes[idx].arrange_dirty = false
+	nodes[idx].has_dirty_subtree = false
+}
+
+/// Runs incremental layout for the tree rooted at arena index 0 inside `bounds`.
+///
+/// Root ignores its own width/height/margin/basis and uses `bounds.w`/`bounds.h`
+/// as its border box, stored at relative origin `(0, 0)`. A bounds dimension
+/// change marks the root arrange-dirty only, so resize rearranges without
+/// remeasuring text. All counters accumulate into `stats`; the caller resets
+/// `UiStats` at frame start.
+priv fn layout_run<M: ?Discard + bloodbane.TextLayout>(
+	mut nodes: Vec<Node>,
+	bounds: Rect,
+	metrics: M,
+	mut scratch: LayoutScratch,
+	mut stats: bloodbane.UiStats,
+) {
+	if nodes.len() == 0u64 {
+		return ()
+	}
+	let safe_w = nonneg(bounds.w)
+	let safe_h = nonneg(bounds.h)
+	let bounds_changed = nodes[0u64].rel_rect.w != safe_w || nodes[0u64].rel_rect.h != safe_h
+	if bounds_changed {
+		nodes[0u64].arrange_dirty = true
+	}
+	nodes[0u64].rel_rect = rect_new(0.0f32, 0.0f32, safe_w, safe_h)
+	layout_propagate(mut nodes, 0u64)
+	if nodes[0u64].measure_dirty {
+		layout_measure_node(mut nodes, 0u64, metrics, mut stats)
+	}
+	if nodes[0u64].arrange_dirty || nodes[0u64].has_dirty_subtree {
+		stats.layout_passes += 1u64
+		layout_arrange_node(mut nodes, 0u64, mut scratch, mut stats)
+	}
+}
+
+/// Full-recompute oracle for tests: resets all caches and dirty flags, runs a
+/// from-scratch measure+arrange over the same tree and bounds, returns each
+/// node's relative rectangle in arena order, then restores the incremental
+/// cache state.
+priv fn layout_oracle<M: ?Discard + bloodbane.TextLayout>(
+	mut nodes: Vec<Node>,
+	bounds: Rect,
+	metrics: M,
+) -> Vec<Rect> {
+	let count = nodes.len()
+	let out: Vec<Rect> = []
+	if count == 0u64 {
+		return out
+	}
+	let saved_rels: Vec<Rect> = []
+	let saved_iw: Vec<f32> = []
+	let saved_ih: Vec<f32> = []
+	let saved_self: Vec<bool> = []
+	let saved_measure: Vec<bool> = []
+	let saved_arrange: Vec<bool> = []
+	let saved_has: Vec<bool> = []
+	for i in 0..count {
+		saved_rels.push(nodes[i].rel_rect)
+		saved_iw.push(nodes[i].intrinsic_w)
+		saved_ih.push(nodes[i].intrinsic_h)
+		saved_self.push(nodes[i].self_dirty)
+		saved_measure.push(nodes[i].measure_dirty)
+		saved_arrange.push(nodes[i].arrange_dirty)
+		saved_has.push(nodes[i].has_dirty_subtree)
+		nodes[i].rel_rect = Rect {}
+		nodes[i].intrinsic_w = 0.0f32
+		nodes[i].intrinsic_h = 0.0f32
+		nodes[i].self_dirty = true
+		nodes[i].measure_dirty = false
+		nodes[i].arrange_dirty = true
+		nodes[i].has_dirty_subtree = false
+	}
+	let scratch = layout_scratch_new()
+	let stats = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats)
+	for i in 0..count {
+		out.push(nodes[i].rel_rect)
+	}
+	for i in 0..count {
+		nodes[i].rel_rect = saved_rels[i]
+		nodes[i].intrinsic_w = saved_iw[i]
+		nodes[i].intrinsic_h = saved_ih[i]
+		nodes[i].self_dirty = saved_self[i]
+		nodes[i].measure_dirty = saved_measure[i]
+		nodes[i].arrange_dirty = saved_arrange[i]
+		nodes[i].has_dirty_subtree = saved_has[i]
+	}
+	out
+}

@@ -1,0 +1,67 @@
+namespace bloodbane_bloody
+
+/// Font-only `bloodbane.TextLayout` used by field pointer/selection updates without a draw pass.
+pub struct bloodbane_bloody.Metrics {
+	pub font: render.FontAtlas
+}
+
+/// Wraps a Bloody font atlas as a `bloodbane.TextLayout` (clone once per screen, not per frame).
+pub fn bloodbane_bloody.metrics(font: render.FontAtlas) -> bloodbane_bloody.Metrics {
+	bloodbane_bloody.Metrics { font: font.clone() }
+}
+
+priv fn center_offset_for(font: render.FontAtlas, size: f32) -> f32 {
+	let span = font.ascent_ratio - font.descent_ratio
+	let safe = if span.is_finite() && span > 0.0f32 { span } else { 1.0f32 }
+	safe * size * 0.5f32
+}
+
+impl bloodbane.TextLayout for bloodbane_bloody.Metrics {
+	fn text_width(p: bloodbane_bloody.Metrics, text: str, size: f32) -> f32 {
+		render.measure_text_px(p.font, text, size)
+	}
+	fn text_center_offset(p: bloodbane_bloody.Metrics, size: f32) -> f32 {
+		bloodbane_bloody.center_offset_for(p.font, size)
+	}
+}
+
+/// `bloodbane.Painter` backed by Bloody's `render.Draw2D` and a font atlas.
+///
+/// Also implements `bloodbane.TextLayout`. Create one per draw pass around the builder, draw
+/// through `bloodbane.*`, then call `render.Draw2D.flush_into(mut painter.draw, mut rw)` on the
+/// same painter.
+pub struct bloodbane_bloody.UiPainter {
+	pub draw: render.Draw2D
+	pub font: render.FontAtlas
+}
+
+pub fn bloodbane_bloody.painter(draw: render.Draw2D, font: render.FontAtlas) -> bloodbane_bloody.UiPainter {
+	bloodbane_bloody.UiPainter { draw: draw.clone(), font: font.clone() }
+}
+
+impl bloodbane.TextLayout for bloodbane_bloody.UiPainter {
+	fn text_width(p: bloodbane_bloody.UiPainter, text: str, size: f32) -> f32 {
+		render.measure_text_px(p.font, text, size)
+	}
+	fn text_center_offset(p: bloodbane_bloody.UiPainter, size: f32) -> f32 {
+		bloodbane_bloody.center_offset_for(p.font, size)
+	}
+}
+
+impl bloodbane.Painter for bloodbane_bloody.UiPainter {
+	fn rect(mut p: bloodbane_bloody.UiPainter, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
+		render.Draw2D.rounded_rect(
+			mut p.draw,
+			x, y, w, h, radius,
+			render.Color.rgba(color.r, color.g, color.b, color.a),
+		)
+	}
+	fn text(mut p: bloodbane_bloody.UiPainter, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
+		render.Draw2D.text_with_font(
+			mut p.draw,
+			p.font,
+			x, y, size, render.TEXT_ALIGN_LEFT, text,
+			render.Color.rgba(color.r, color.g, color.b, color.a),
+		)
+	}
+}

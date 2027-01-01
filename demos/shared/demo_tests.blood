@@ -5,10 +5,18 @@ priv struct bloodbane_demo.TestMetrics {
 	pub char_w: f32 = 7.7f32
 }
 
+priv fn demo_test_len(text: str) -> u64 {
+	let n: u64 = 0u64
+	for _ in text.chars() {
+		n += 1u64
+	}
+	n
+}
+
 impl bloodbane.TextLayout for bloodbane_demo.TestMetrics {
 	fn text_width(p: bloodbane_demo.TestMetrics, text: str, size: f32) -> f32 {
 		let _ = size
-		bloodbane.text_len(text).to_f32() * p.char_w
+		bloodbane_demo.demo_test_len(text).to_f32() * p.char_w
 	}
 	fn text_center_offset(p: bloodbane_demo.TestMetrics, size: f32) -> f32 {
 		let _ = p
@@ -16,8 +24,16 @@ impl bloodbane.TextLayout for bloodbane_demo.TestMetrics {
 	}
 }
 
+@derive(Copy)
+priv struct bloodbane_demo.TestRect {
+	pub x: f32 = 0.0f32
+	pub y: f32 = 0.0f32
+	pub w: f32 = 0.0f32
+	pub h: f32 = 0.0f32
+}
+
 priv struct bloodbane_demo.TestRecorder {
-	pub rects: Vec<bloodbane.Rect> = []
+	pub rects: Vec<bloodbane_demo.TestRect> = []
 	pub colors: Vec<bloodbane.Color> = []
 	pub texts: Vec<str> = []
 }
@@ -25,7 +41,7 @@ priv struct bloodbane_demo.TestRecorder {
 impl bloodbane.TextLayout for bloodbane_demo.TestRecorder {
 	fn text_width(p: bloodbane_demo.TestRecorder, text: str, size: f32) -> f32 {
 		let _ = p
-		bloodbane.text_len(text).to_f32() * size * 0.55f32
+		bloodbane_demo.demo_test_len(text).to_f32() * size * 0.55f32
 	}
 	fn text_center_offset(p: bloodbane_demo.TestRecorder, size: f32) -> f32 {
 		let _ = p
@@ -36,7 +52,7 @@ impl bloodbane.TextLayout for bloodbane_demo.TestRecorder {
 impl bloodbane.Painter for bloodbane_demo.TestRecorder {
 	fn rect(mut p: bloodbane_demo.TestRecorder, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
 		let _ = radius
-		p.rects.push(bloodbane.Rect.new(x, y, w, h))
+		p.rects.push(bloodbane_demo.TestRect { x: x, y: y, w: w, h: h })
 		p.colors.push(color)
 	}
 	fn text(mut p: bloodbane_demo.TestRecorder, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
@@ -51,8 +67,13 @@ impl bloodbane.Painter for bloodbane_demo.TestRecorder {
 test "scripted demo exercises every interaction and verifies end state" {
 	let metrics = bloodbane_demo.TestMetrics {}
 	let demo = bloodbane_demo.demo_new()
+	let ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+		bloodbane.Theme.dark(),
+		bloodbane_demo.DEMO_WIDTH,
+		bloodbane_demo.DEMO_HEIGHT,
+	)
 	for frame in 0u64..bloodbane_demo.DEMO_FRAMES {
-		bloodbane_demo.demo_step(mut demo, metrics, frame)
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
 	}
 	assert(demo.save_clicks == 1u64)
 	assert(demo.cancel_clicks == 1u64)
@@ -73,35 +94,59 @@ test "scripted demo exercises every interaction and verifies end state" {
 test "disabled control never activates and clicking outside blurs the field" {
 	let metrics = bloodbane_demo.TestMetrics {}
 	let demo = bloodbane_demo.demo_new()
+	let ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+		bloodbane.Theme.dark(),
+		bloodbane_demo.DEMO_WIDTH,
+		bloodbane_demo.DEMO_HEIGHT,
+	)
 	for frame in 0u64..28u64 {
-		bloodbane_demo.demo_step(mut demo, metrics, frame)
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
 	}
-	assert(bloodbane.State.is_field_focused(demo.ui, "demo.name"))
+	assert(demo.name_focused)
 	assert(demo.name == "Ada")
 	for frame in 28u64..40u64 {
-		bloodbane_demo.demo_step(mut demo, metrics, frame)
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
 	}
 	assert(demo.name == "Ada Lovelace")
-	assert(bloodbane.State.field_selection(demo.ui, "demo.name") == .Some((0u64, 12u64)))
-	bloodbane_demo.demo_step(mut demo, metrics, 40u64)
+	assert(demo.name_focused)
+	assert(demo.name_caret == 0u64)
+	assert(demo.name_anchor == 12u64)
+	assert(demo.selection_seen)
+	bloodbane_demo.demo_step(mut demo, mut ui, metrics, 40u64)
 	assert(demo.name.is_empty())
+	assert(demo.name_focused)
 	for frame in 41u64..50u64 {
-		bloodbane_demo.demo_step(mut demo, metrics, frame)
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
 	}
 	assert(demo.name == "Bloodbane")
-	assert(bloodbane.State.field_caret(demo.ui, "demo.name") == .Some(9u64))
-	bloodbane_demo.demo_step(mut demo, metrics, 50u64)
-	assert(!bloodbane.State.is_field_focused(demo.ui, "demo.name"))
+	assert(demo.name_focused)
+	assert(demo.name_caret == 9u64)
+	assert(demo.caret_seen)
+	for frame in 50u64..52u64 {
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
+	}
+	assert(!demo.name_focused)
+	assert(demo.blur_seen)
+	for frame in 52u64..66u64 {
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
+	}
+	assert(demo.disabled_clicks == 0u64)
+	assert(demo.filter == "panel")
 }
 
 test "demo paint emits labels, buttons, fields, progress and selection highlight" {
 	let metrics = bloodbane_demo.TestMetrics {}
 	let demo = bloodbane_demo.demo_new()
+	let ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+		bloodbane.Theme.dark(),
+		bloodbane_demo.DEMO_WIDTH,
+		bloodbane_demo.DEMO_HEIGHT,
+	)
 	for frame in 0u64..39u64 {
-		bloodbane_demo.demo_step(mut demo, metrics, frame)
+		bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
 	}
 	let rec = bloodbane_demo.TestRecorder {}
-	bloodbane_demo.demo_paint(mut rec, demo)
+	ui.paint(mut rec)
 	assert(rec.rects.len() > 12u64)
 	assert(rec.texts.len() > 12u64)
 	let saw_title = false

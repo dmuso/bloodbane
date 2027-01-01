@@ -1,0 +1,166 @@
+namespace bloodbane
+
+// Internal codepoint editing helpers for single-line fields. Selection, insertion
+// and backspace operate on Unicode codepoints (not bytes) and reuse the scratch
+// buffers owned by `Ui`.
+
+/// Reusable scratch buffers for field text edits. Keeping them on `Ui` avoids
+/// per-edit buffer allocation once warmed up.
+priv struct FieldEditScratch {
+	pub cps: Vec<u32> = []
+	pub out: Vec<u32> = []
+	pub bytes: Vec<u8> = []
+}
+
+/// One codepoint insertion/backspace result with the updated selection state.
+priv struct FieldEditResult {
+	pub text: str = ""
+	pub caret: u64 = 0u64
+	pub anchor: u64 = 0u64
+	pub changed: bool = false
+}
+
+priv fn field_edit_scratch_new() -> FieldEditScratch {
+	FieldEditScratch {}
+}
+
+priv fn field_edit_cp(ch: u32) -> u32 {
+	ch
+}
+
+priv fn field_edit_len(text: str) -> u64 {
+	let n = 0u64
+	for _ch in text.chars() {
+		n += 1u64
+	}
+	n
+}
+
+priv fn field_edit_clamp(index: u64, total: u64) -> u64 {
+	if index > total { total } else { index }
+}
+
+priv fn field_edit_push_utf8(mut buf: Vec<u8>, cp: u32) {
+	if cp <= 0x7Fu32 {
+		buf.push(cp.to_u8())
+	} else if cp <= 0x7FFu32 {
+		buf.push((0xC0u32 | (cp >> 6u32)).to_u8())
+		buf.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
+	} else if cp <= 0xFFFFu32 {
+		buf.push((0xE0u32 | (cp >> 12u32)).to_u8())
+		buf.push((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+		buf.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
+	} else if cp <= 0x10FFFFu32 {
+		buf.push((0xF0u32 | (cp >> 18u32)).to_u8())
+		buf.push((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+		buf.push((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+		buf.push((0x80u32 | (cp & 0x3Fu32)).to_u8())
+	}
+}
+
+priv fn field_edit_encode(mut scratch: FieldEditScratch) -> str {
+	scratch.bytes.clear()
+	for i in 0..scratch.out.len() {
+		let cp = scratch.out[i]
+		field_edit_push_utf8(mut scratch.bytes, cp)
+	}
+	try { scratch.bytes.to_str()? } catch { std.Malformed { .. } => "<utf8-error>" }
+}
+
+/// Inserts one codepoint at the selection, replacing it. `max_len` caps the
+/// resulting text in codepoints (`0` unlimited); insertion is truncated to fit.
+/// The caret collapses just after the inserted codepoint and `changed` reflects
+/// whether the text content differs from `text`.
+priv fn field_edit_insert_cp(
+	mut scratch: FieldEditScratch,
+	text: str,
+	caret: u64,
+	anchor: u64,
+	cp: u32,
+	max_len: u64,
+) -> FieldEditResult {
+	scratch.cps.clear()
+	for ch in text.chars() {
+		scratch.cps.push(field_edit_cp(ch))
+	}
+	let total = scratch.cps.len()
+	let c = field_edit_clamp(caret, total)
+	let a = field_edit_clamp(anchor, total)
+	let start = if a < c { a } else { c }
+	let end = if a < c { c } else { a }
+	let kept = start + (total - end)
+	let room = if max_len > 0u64 {
+		if max_len > kept { max_len - kept } else { 0u64 }
+	} else {
+		1u64
+	}
+	let take = if room > 0u64 { 1u64 } else { 0u64 }
+	scratch.out.clear()
+	for i in 0..start {
+		let old = scratch.cps[i]
+		scratch.out.push(old)
+	}
+	if take > 0u64 {
+		scratch.out.push(cp)
+	}
+	for i in end..total {
+		let old = scratch.cps[i]
+		scratch.out.push(old)
+	}
+	let new_caret = start + take
+	let new_text = field_edit_encode(mut scratch)
+	let changed = new_text != text
+	FieldEditResult {
+		text: new_text,
+		caret: new_caret,
+		anchor: new_caret,
+		changed: changed,
+	}
+}
+
+/// Deletes the selection, or the codepoint before the caret when collapsed.
+/// Caret and anchor collapse to the start of the deleted range. A collapsed
+/// caret at index 0 is a no-op that leaves `text` empty in the result and keeps
+/// the caret/anchor unchanged with `changed == false`.
+priv fn field_edit_backspace(
+	mut scratch: FieldEditScratch,
+	text: str,
+	caret: u64,
+	anchor: u64,
+) -> FieldEditResult {
+	scratch.cps.clear()
+	for ch in text.chars() {
+		scratch.cps.push(field_edit_cp(ch))
+	}
+	let total = scratch.cps.len()
+	let c = field_edit_clamp(caret, total)
+	let a = field_edit_clamp(anchor, total)
+	let start = if a < c { a } else { c }
+	let end = if a < c { c } else { a }
+	if start == end && c == 0u64 {
+		return FieldEditResult {
+			text: "",
+			caret: caret,
+			anchor: anchor,
+			changed: false,
+		}
+	}
+	let del_start = if start == end { c - 1u64 } else { start }
+	let del_end = if start == end { c } else { end }
+	scratch.out.clear()
+	for i in 0..del_start {
+		let old = scratch.cps[i]
+		scratch.out.push(old)
+	}
+	for i in del_end..total {
+		let old = scratch.cps[i]
+		scratch.out.push(old)
+	}
+	let new_text = field_edit_encode(mut scratch)
+	FieldEditResult {
+		text: new_text,
+		caret: del_start,
+		anchor: del_start,
+		changed: true,
+	}
+}

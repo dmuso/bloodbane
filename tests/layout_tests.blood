@@ -1,0 +1,1190 @@
+namespace bloodbane
+
+@derive(Copy, std.Show)
+priv struct bloodbane.LayoutTestMetrics {
+	pub char_w: f32 = 10.0f32
+}
+
+impl bloodbane.TextLayout for bloodbane.LayoutTestMetrics {
+	fn text_width(p: bloodbane.LayoutTestMetrics, text: str, size: f32) -> f32 {
+		let _ = size
+		text_len(text).to_f32() * p.char_w
+	}
+	fn text_center_offset(p: bloodbane.LayoutTestMetrics, size: f32) -> f32 {
+		let _ = p
+		size * 0.5f32
+	}
+}
+
+priv fn bloodbane.ltest_near(a: f32, b: f32) -> bool {
+	std.f32.abs(a - b) < 0.01f32
+}
+
+priv fn bloodbane.ltest_rect_is(r: Rect, x: f32, y: f32, w: f32, h: f32) -> bool {
+	bloodbane.ltest_near(r.x, x)
+		&& bloodbane.ltest_near(r.y, y)
+		&& bloodbane.ltest_near(r.w, w)
+		&& bloodbane.ltest_near(r.h, h)
+}
+
+priv fn bloodbane.ltest_rect_eq(a: Rect, b: Rect) -> bool {
+	bloodbane.ltest_rect_is(a, b.x, b.y, b.w, b.h)
+}
+
+priv fn bloodbane.ltest_add(mut nodes: Vec<Node>, parent: u64, move child: Node) -> u64 {
+	let ord = nodes[parent].child_count
+	let parent_path = nodes[parent].path
+	child.path = node_path_child(parent_path, ord)
+	let idx = nodes.len()
+	nodes.push(move child)
+	node_link_child(mut nodes, parent, idx)
+	idx
+}
+
+priv fn bloodbane.ltest_fixed(w: f32, h: f32) -> Node {
+	node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(w),
+		height: bloodbane.Dimension.Fixed(h),
+	}, bloodbane.Theme {})
+}
+
+priv fn bloodbane.ltest_default_metrics() -> bloodbane.LayoutTestMetrics {
+	bloodbane.LayoutTestMetrics {}
+}
+
+priv fn bloodbane.ltest_new_scratch() -> LayoutScratch {
+	layout_scratch_new()
+}
+
+/// Reconciles `next` against the previous retained arena by identity path,
+/// using the same retain helpers the runtime calls. Used by differential tests.
+priv fn bloodbane.ltest_reconcile(old: Vec<Node>, mut next: Vec<Node>) {
+	let used: Vec<bool> = []
+	for i in 0..old.len() {
+		used.push(false)
+	}
+	let matches: Vec<u64> = []
+	for i in 0..next.len() {
+		matches.push(NODE_NONE)
+	}
+	for i in 0..next.len() {
+		let path = next[i].path
+		let j = 0u64
+		while j < old.len() {
+			if !used[j] && old[j].path == path {
+				used[j] = true
+				matches[i] = j
+				node_retain_from(mut next[i], old[j])
+				break ()
+			}
+			j += 1u64
+		}
+	}
+	for i in 0..next.len() {
+		if matches[i] != NODE_NONE {
+			let m = matches[i]
+			node_retain_children(mut next[i], old[m])
+		}
+	}
+}
+
+priv fn bloodbane.ltest_matches_oracle(nodes: Vec<Node>, oracle: Vec<Rect>) -> bool {
+	if nodes.len() != oracle.len() {
+		return false
+	}
+	for i in 0..nodes.len() {
+		if !bloodbane.ltest_rect_eq(nodes[i].rel_rect, oracle[i]) {
+			return false
+		}
+	}
+	true
+}
+
+/// Runs oracle -> incremental layout for one frame and asserts equality.
+priv fn bloodbane.ltest_frame_diff(
+	mut nodes: Vec<Node>,
+	bounds: Rect,
+	metrics: bloodbane.LayoutTestMetrics,
+	mut scratch: LayoutScratch,
+) -> bloodbane.UiStats {
+	let oracle = layout_oracle(mut nodes, bounds, metrics)
+	let stats = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats)
+	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
+	stats
+}
+
+/// Budget-checked clean layout call: a warmed tree with no dirty layout inputs
+/// must run layout without any heap allocation or buffer copy.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn bloodbane.ltest_clean_layout_budget(
+	mut nodes: Vec<Node>,
+	bounds: Rect,
+	metrics: bloodbane.LayoutTestMetrics,
+	mut scratch: LayoutScratch,
+	mut stats: bloodbane.UiStats,
+) {
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats)
+}
+
+test "flex row places fixed items with gap and alignment" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row_idx = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(40.0f32),
+	}))
+	let a_idx = bloodbane.ltest_add(mut nodes, row_idx, bloodbane.ltest_fixed(50.0f32, 20.0f32))
+	let b_idx = bloodbane.ltest_add(mut nodes, row_idx, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 40.0f32)
+	let scratch = bloodbane.ltest_new_scratch()
+	let stats = bloodbane.ltest_frame_diff(mut nodes, bounds, bloodbane.ltest_default_metrics(), mut scratch)
+	let _ = stats
+	assert(bloodbane.ltest_rect_is(nodes[0u64].rel_rect, 0.0f32, 0.0f32, 200.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[row_idx].rel_rect, 0.0f32, 0.0f32, 200.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[a_idx].rel_rect, 0.0f32, 0.0f32, 50.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[b_idx].rel_rect, 60.0f32, 0.0f32, 30.0f32, 10.0f32))
+}
+
+test "flex justify options distribute free main space and align cross axis" {
+	let bound = bloodbane.RowOpts {
+		gap: 10.0f32,
+		justify: bloodbane.Justify.SpaceBetween,
+		align: bloodbane.Align.Center,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(40.0f32),
+	}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row_idx = bloodbane.ltest_add(mut nodes, 0u64, node_row(bound))
+	let a_idx = bloodbane.ltest_add(mut nodes, row_idx, bloodbane.ltest_fixed(50.0f32, 20.0f32))
+	let b_idx = bloodbane.ltest_add(mut nodes, row_idx, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let scratch = bloodbane.ltest_new_scratch()
+	let _ = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 40.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	// Free = 200 - 10(gap) - 80 = 110; SpaceBetween adds 55 between => b at 50+65=115? a=0, b=170.
+	assert(bloodbane.ltest_rect_is(nodes[a_idx].rel_rect, 0.0f32, 10.0f32, 50.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[b_idx].rel_rect, 170.0f32, 15.0f32, 30.0f32, 10.0f32))
+
+	let centered: Vec<Node> = []
+	centered.push(node_root())
+	let crow = bloodbane.ltest_add(mut centered, 0u64, node_row(bloodbane.RowOpts {
+		justify: bloodbane.Justify.Center,
+		align: bloodbane.Align.End,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(40.0f32),
+	}))
+	let ca = bloodbane.ltest_add(mut centered, crow, bloodbane.ltest_fixed(50.0f32, 20.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut centered, rect_new(0.0f32, 0.0f32, 100.0f32, 40.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(centered[ca].rel_rect, 25.0f32, 20.0f32, 50.0f32, 20.0f32))
+
+	let spaced: Vec<Node> = []
+	spaced.push(node_root())
+	let srow = bloodbane.ltest_add(mut spaced, 0u64, node_row(bloodbane.RowOpts {
+		justify: bloodbane.Justify.SpaceEvenly,
+		width: bloodbane.Dimension.Fixed(120.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+	}))
+	let sa = bloodbane.ltest_add(mut spaced, srow, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let sb = bloodbane.ltest_add(mut spaced, srow, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut spaced, rect_new(0.0f32, 0.0f32, 120.0f32, 10.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(spaced[sa].rel_rect, 20.0f32, 0.0f32, 30.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(spaced[sb].rel_rect, 70.0f32, 0.0f32, 30.0f32, 10.0f32))
+}
+
+test "flex grow, shrink and min/max constraints resolve available space" {
+	let scratch = bloodbane.ltest_new_scratch()
+
+	let grow_nodes: Vec<Node> = []
+	grow_nodes.push(node_root())
+	let grow_row = bloodbane.ltest_add(mut grow_nodes, 0u64, node_row(bloodbane.RowOpts {
+		width: bloodbane.Dimension.Fixed(300.0f32),
+		height: bloodbane.Dimension.Fixed(20.0f32),
+	}))
+	let ga = bloodbane.ltest_add(mut grow_nodes, grow_row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(50.0f32),
+		height: bloodbane.Dimension.Fixed(20.0f32),
+		grow: 1.0f32,
+	}, bloodbane.Theme {}))
+	let gb = bloodbane.ltest_add(mut grow_nodes, grow_row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(50.0f32),
+		height: bloodbane.Dimension.Fixed(20.0f32),
+		grow: 3.0f32,
+	}, bloodbane.Theme {}))
+	let _ = bloodbane.ltest_frame_diff(mut grow_nodes, rect_new(0.0f32, 0.0f32, 300.0f32, 20.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(grow_nodes[ga].rel_rect, 0.0f32, 0.0f32, 100.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(grow_nodes[gb].rel_rect, 100.0f32, 0.0f32, 200.0f32, 20.0f32))
+
+	let shrink_nodes: Vec<Node> = []
+	shrink_nodes.push(node_root())
+	let shrink_row = bloodbane.ltest_add(mut shrink_nodes, 0u64, node_row(bloodbane.RowOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+	}))
+	let sh_a = bloodbane.ltest_add(mut shrink_nodes, shrink_row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		shrink: 1.0f32,
+	}, bloodbane.Theme {}))
+	let sh_b = bloodbane.ltest_add(mut shrink_nodes, shrink_row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		shrink: 3.0f32,
+	}, bloodbane.Theme {}))
+	let _ = bloodbane.ltest_frame_diff(mut shrink_nodes, rect_new(0.0f32, 0.0f32, 100.0f32, 10.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(shrink_nodes[sh_a].rel_rect, 0.0f32, 0.0f32, 75.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(shrink_nodes[sh_b].rel_rect, 75.0f32, 0.0f32, 25.0f32, 10.0f32))
+
+	let cap_nodes: Vec<Node> = []
+	cap_nodes.push(node_root())
+	let cap_row = bloodbane.ltest_add(mut cap_nodes, 0u64, node_row(bloodbane.RowOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+	}))
+	let cap_a = bloodbane.ltest_add(mut cap_nodes, cap_row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(20.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		grow: 1.0f32,
+		max_width: .Some(30.0f32),
+	}, bloodbane.Theme {}))
+	let cap_b = bloodbane.ltest_add(mut cap_nodes, cap_row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(20.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		grow: 1.0f32,
+	}, bloodbane.Theme {}))
+	let _ = bloodbane.ltest_frame_diff(mut cap_nodes, rect_new(0.0f32, 0.0f32, 100.0f32, 10.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(cap_nodes[cap_a].rel_rect, 0.0f32, 0.0f32, 30.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(cap_nodes[cap_b].rel_rect, 30.0f32, 0.0f32, 70.0f32, 10.0f32))
+}
+
+test "flex min and max constraints clamp main and cross sizes" {
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		width: bloodbane.Dimension.Fixed(240.0f32),
+		height: bloodbane.Dimension.Fixed(40.0f32),
+		align: bloodbane.Align.Start,
+	}))
+	let a = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(20.0f32),
+		height: bloodbane.Dimension.Fixed(20.0f32),
+		min_width: .Some(60.0f32),
+		max_width: .Some(80.0f32),
+		grow: 1.0f32,
+	}, bloodbane.Theme {}))
+	let b = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(20.0f32),
+		height: bloodbane.Dimension.Fixed(20.0f32),
+		grow: 1.0f32,
+	}, bloodbane.Theme {}))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 240.0f32, 40.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	// Grow proposes 120 each; a is capped at max_width 80 and b takes the rest.
+	assert(bloodbane.ltest_rect_is(nodes[a].rel_rect, 0.0f32, 0.0f32, 80.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[b].rel_rect, 80.0f32, 0.0f32, 160.0f32, 20.0f32))
+
+	let mins: Vec<Node> = []
+	mins.push(node_root())
+	let mrow = bloodbane.ltest_add(mut mins, 0u64, node_row(bloodbane.RowOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(40.0f32),
+		align: bloodbane.Align.Start,
+	}))
+	let ma = bloodbane.ltest_add(mut mins, mrow, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(20.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		min_width: .Some(60.0f32),
+		min_height: .Some(25.0f32),
+	}, bloodbane.Theme {}))
+	let mb = bloodbane.ltest_add(mut mins, mrow, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(20.0f32),
+		height: bloodbane.Dimension.Fixed(50.0f32),
+		max_height: .Some(30.0f32),
+	}, bloodbane.Theme {}))
+	let _ = bloodbane.ltest_frame_diff(mut mins, rect_new(0.0f32, 0.0f32, 100.0f32, 40.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(mins[ma].rel_rect, 0.0f32, 0.0f32, 60.0f32, 25.0f32))
+	assert(bloodbane.ltest_rect_is(mins[mb].rel_rect, 60.0f32, 0.0f32, 20.0f32, 30.0f32))
+}
+
+test "flex padding, margins, percent sizes and column stretch work" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let col_idx = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+		padding: bloodbane.Insets.ltrb(5.0f32, 10.0f32, 15.0f32, 5.0f32),
+		gap: 4.0f32,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}))
+	let a_idx = bloodbane.ltest_add(mut nodes, col_idx, node_label("", bloodbane.LabelOpts {
+		height: bloodbane.Dimension.Fixed(20.0f32),
+		margin: bloodbane.Insets.xy(2.0f32, 3.0f32),
+	}, bloodbane.Theme {}))
+	let b_idx = bloodbane.ltest_add(mut nodes, col_idx, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Percent(50.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		align_self: .Some(bloodbane.Align.Center),
+	}, bloodbane.Theme {}))
+	let scratch = bloodbane.ltest_new_scratch()
+	let _ = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 100.0f32, 80.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	// Inner rect is (5, 10, 80, 65). Child a stretches to inner width minus margins.
+	assert(bloodbane.ltest_rect_is(nodes[a_idx].rel_rect, 7.0f32, 13.0f32, 76.0f32, 20.0f32))
+	// b: y = 10 + 3 + 20 + 3 + 4 = 40; width = 50% of 80 = 40; centered in 80: x = 5 + 20 = 25.
+	assert(bloodbane.ltest_rect_is(nodes[b_idx].rel_rect, 25.0f32, 40.0f32, 40.0f32, 10.0f32))
+}
+
+test "flex measures leaf text and nested containers intrinsically" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row_idx = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(60.0f32),
+	}))
+	let group_idx = bloodbane.ltest_add(mut nodes, row_idx, node_column(bloodbane.ColumnOpts {
+		padding: bloodbane.Insets.all(5.0f32),
+		gap: 4.0f32,
+	}))
+	let one_idx = bloodbane.ltest_add(mut nodes, group_idx, node_label("A", bloodbane.LabelOpts { size: 8.0f32 }, bloodbane.Theme {}))
+	let two_idx = bloodbane.ltest_add(mut nodes, group_idx, node_label("BB", bloodbane.LabelOpts { size: 8.0f32 }, bloodbane.Theme {}))
+	let tail_idx = bloodbane.ltest_add(mut nodes, row_idx, node_label("Hello", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, bloodbane.Theme {}))
+	let scratch = bloodbane.ltest_new_scratch()
+	let stats = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 60.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	let _ = stats
+	assert(bloodbane.ltest_rect_is(nodes[group_idx].rel_rect, 0.0f32, 0.0f32, 30.0f32, 30.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[one_idx].rel_rect, 5.0f32, 5.0f32, 20.0f32, 8.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[two_idx].rel_rect, 5.0f32, 17.0f32, 20.0f32, 8.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[tail_idx].rel_rect, 40.0f32, 0.0f32, 50.0f32, 10.0f32))
+}
+
+test "flex wrap builds lines and align_content distributes cross space" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row_idx = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for i in 0..5u64 {
+		let idx = bloodbane.ltest_add(mut nodes, row_idx, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+		ids.push(idx)
+		let _ = i
+	}
+	let scratch = bloodbane.ltest_new_scratch()
+	let _ = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 100.0f32, 100.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 45.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 0.0f32, 25.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[3u64]].rel_rect, 45.0f32, 25.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[4u64]].rel_rect, 0.0f32, 50.0f32, 40.0f32, 20.0f32))
+
+	let centered: Vec<Node> = []
+	centered.push(node_root())
+	let crow = bloodbane.ltest_add(mut centered, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Center,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let ca = bloodbane.ltest_add(mut centered, crow, bloodbane.ltest_fixed(60.0f32, 10.0f32))
+	let cb = bloodbane.ltest_add(mut centered, crow, bloodbane.ltest_fixed(60.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut centered, rect_new(0.0f32, 0.0f32, 100.0f32, 100.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(centered[ca].rel_rect, 0.0f32, 40.0f32, 60.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(centered[cb].rel_rect, 0.0f32, 50.0f32, 60.0f32, 10.0f32))
+}
+
+test "flex basis overrides main-axis size and empty containers take no space" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row_idx = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+	}))
+	let a_idx = bloodbane.ltest_add(mut nodes, row_idx, node_label("", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+		basis: bloodbane.Dimension.Fixed(40.0f32),
+	}, bloodbane.Theme {}))
+	let b_idx = bloodbane.ltest_add(mut nodes, row_idx, bloodbane.ltest_fixed(20.0f32, 10.0f32))
+	let empty_idx = bloodbane.ltest_add(mut nodes, row_idx, node_column(bloodbane.ColumnOpts {}))
+	let scratch = bloodbane.ltest_new_scratch()
+	let _ = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 10.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[a_idx].rel_rect, 0.0f32, 0.0f32, 40.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[b_idx].rel_rect, 40.0f32, 0.0f32, 20.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[empty_idx].rel_rect, 60.0f32, 0.0f32, 0.0f32, 0.0f32))
+	assert(nodes.len() == 5u64)
+}
+
+test "widget intrinsic sizes follow theme padding, minimum height and recursive containers" {
+	let theme = bloodbane.Theme {}
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	// Label: text width and 2*center_offset height.
+	let lab_nodes: Vec<Node> = []
+	lab_nodes.push(node_root())
+	let lab = bloodbane.ltest_add(mut lab_nodes, 0u64, node_label("Hello", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let _ = bloodbane.ltest_frame_diff(mut lab_nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(lab_nodes[lab].rel_rect, 0.0f32, 0.0f32, 50.0f32, 10.0f32))
+
+	// Button: text width + 2*field_pad_x, min height 24.
+	let btn_nodes: Vec<Node> = []
+	btn_nodes.push(node_root())
+	let btn = bloodbane.ltest_add(mut btn_nodes, 0u64, node_button("OK", bloodbane.ButtonOpts {
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let _ = bloodbane.ltest_frame_diff(mut btn_nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(btn_nodes[btn].rel_rect, 0.0f32, 0.0f32, 44.0f32, 24.0f32))
+
+	// Field: max(value, placeholder) width + 2*pad_x, min height 24.
+	let fld_nodes: Vec<Node> = []
+	fld_nodes.push(node_root())
+	let fld = bloodbane.ltest_add(mut fld_nodes, 0u64, node_field("(empty)", "AB", bloodbane.FieldOpts {
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let _ = bloodbane.ltest_frame_diff(mut fld_nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), metrics, mut scratch)
+	// "(empty)" is 7 codepoints -> 70 + 24 = 94; height max(13, 24) = 24.
+	assert(bloodbane.ltest_rect_is(fld_nodes[fld].rel_rect, 0.0f32, 0.0f32, 94.0f32, 24.0f32))
+
+	// Progress has zero intrinsic size unless sized explicitly.
+	let prog_nodes: Vec<Node> = []
+	prog_nodes.push(node_root())
+	let prog = bloodbane.ltest_add(mut prog_nodes, 0u64, node_progress(0.5f32, bloodbane.ProgressOpts {
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let _ = bloodbane.ltest_frame_diff(mut prog_nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(prog_nodes[prog].rel_rect, 0.0f32, 0.0f32, 0.0f32, 0.0f32))
+
+	// Panel: recursive container intrinsic including padding and gap.
+	let pan_nodes: Vec<Node> = []
+	pan_nodes.push(node_root())
+	let pan = bloodbane.ltest_add(mut pan_nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		padding: bloodbane.Insets.all(10.0f32),
+		gap: 5.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let p1 = bloodbane.ltest_add(mut pan_nodes, pan, node_label("A", bloodbane.LabelOpts { size: 8.0f32 }, theme))
+	let p2 = bloodbane.ltest_add(mut pan_nodes, pan, node_label("BB", bloodbane.LabelOpts { size: 8.0f32 }, theme))
+	let _ = bloodbane.ltest_frame_diff(mut pan_nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), metrics, mut scratch)
+	// width = max(10, 20) + 20 = 40; height = 8 + 5 + 8 + 20 = 41.
+	assert(bloodbane.ltest_rect_is(pan_nodes[pan].rel_rect, 0.0f32, 0.0f32, 40.0f32, 41.0f32))
+	assert(bloodbane.ltest_rect_is(pan_nodes[p1].rel_rect, 10.0f32, 10.0f32, 20.0f32, 8.0f32))
+	assert(bloodbane.ltest_rect_is(pan_nodes[p2].rel_rect, 10.0f32, 23.0f32, 20.0f32, 8.0f32))
+}
+
+test "toggle intrinsic matches button and keeps resolved active payload" {
+	let theme = bloodbane.Theme {}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let toggle = bloodbane.ltest_add(mut nodes, 0u64, node_toggle("Off", true, bloodbane.ButtonOpts {
+		kind: bloodbane.ButtonKind.Primary,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let scratch = bloodbane.ltest_new_scratch()
+	let _ = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	// "Off" is 3 codepoints -> 30 + 2*12 = 54; height max(13, 24) = 24.
+	assert(bloodbane.ltest_rect_is(nodes[toggle].rel_rect, 0.0f32, 0.0f32, 54.0f32, 24.0f32))
+	match nodes[toggle].kind {
+		NodeKind.Toggle { active, kind, pad_x, .. } => {
+			assert(active)
+			assert(kind == bloodbane.ButtonKind.Primary)
+			assert(bloodbane.ltest_near(pad_x, 12.0f32))
+		},
+		_ => assert(false),
+	}
+	assert(node_is_button_kind(nodes[toggle].kind))
+	assert(node_is_interactive_kind(nodes[toggle].kind))
+	assert(node_is_container_kind(nodes[0u64].kind))
+	assert(!node_is_container_kind(nodes[toggle].kind))
+}
+
+test "first frame measures and arranges every node" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let label = bloodbane.ltest_add(mut nodes, panel, node_label("A", bloodbane.LabelOpts {}, bloodbane.Theme {}))
+	let _ = label
+	let stats = bloodbane.UiStats {}
+	let scratch = bloodbane.ltest_new_scratch()
+	layout_run(mut nodes, rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32), bloodbane.ltest_default_metrics(), mut scratch, mut stats)
+	assert(stats.layout_passes == 1u64)
+	assert(stats.nodes_measured == nodes.len())
+	assert(stats.nodes_arranged == nodes.len())
+	assert(stats.text_measures == 1u64)
+}
+
+test "animation-only and identical rebuild frames perform zero layout work" {
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let field = bloodbane.ltest_add(mut nodes, panel, node_field("(empty)", "v", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(150.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}, bloodbane.Theme {}))
+	let stats0 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	assert(stats0.layout_passes == 1u64)
+	// Animate retained state only; no layout inputs change.
+	let old = nodes
+	old[field].state.hovered = true
+	old[field].state.pressed = true
+	old[field].state.hover = bloodbane.Anim.at(0.5f32)
+	old[field].state.press = bloodbane.Anim.at(0.25f32)
+
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let npanel = bloodbane.ltest_add(mut next, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let nfield = bloodbane.ltest_add(mut next, npanel, node_field("(empty)", "v", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(150.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}, bloodbane.Theme {}))
+	bloodbane.ltest_reconcile(old, mut next)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	assert(stats1.layout_passes == 0u64)
+	assert(stats1.nodes_measured == 0u64)
+	assert(stats1.nodes_arranged == 0u64)
+	assert(stats1.text_measures == 0u64)
+	assert(next[nfield].state.hovered)
+	assert(next[nfield].state.pressed)
+	assert(bloodbane.ltest_near(next[nfield].state.hover.value, 0.5f32))
+	// Clean path must also allocate nothing.
+	let stats2 = bloodbane.UiStats {}
+	bloodbane.ltest_clean_layout_budget(mut next, bounds, metrics, mut scratch, mut stats2)
+	assert(stats2.layout_passes == 0u64)
+}
+
+test "fixed-size field value changes perform zero layout but update the node payload" {
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let field = bloodbane.ltest_add(mut nodes, 0u64, node_field("(empty)", "a", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(150.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}, bloodbane.Theme {}))
+	let stats0 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	let rect0 = nodes[field].rel_rect
+	let old = nodes
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let nfield = bloodbane.ltest_add(mut next, 0u64, node_field("(empty)", "abc", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(150.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}, bloodbane.Theme {}))
+	bloodbane.ltest_reconcile(old, mut next)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	assert(stats1.layout_passes == 0u64)
+	assert(stats1.nodes_measured == 0u64)
+	assert(stats1.nodes_arranged == 0u64)
+	assert(stats1.text_measures == 0u64)
+	assert(bloodbane.ltest_rect_eq(next[nfield].rel_rect, rect0))
+	match next[nfield].kind {
+		NodeKind.Field { value, .. } => assert(value == "abc"),
+		_ => assert(false),
+	}
+}
+
+test "fixed-size button and progress changes perform zero layout" {
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let theme = bloodbane.Theme {}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let button = bloodbane.ltest_add(mut nodes, 0u64, node_button("Go", bloodbane.ButtonOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}, theme))
+	let progress = bloodbane.ltest_add(mut nodes, 0u64, node_progress(0.2f32, bloodbane.ProgressOpts {
+		width: bloodbane.Dimension.Fixed(80.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+	}, theme))
+	let stats0 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	assert(stats0.text_measures == 0u64)
+	let old = nodes
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let nbutton = bloodbane.ltest_add(mut next, 0u64, node_button("Go!", bloodbane.ButtonOpts {
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+		kind: bloodbane.ButtonKind.Primary,
+		enabled: false,
+	}, theme))
+	let nprogress = bloodbane.ltest_add(mut next, 0u64, node_progress(0.95f32, bloodbane.ProgressOpts {
+		width: bloodbane.Dimension.Fixed(80.0f32),
+		height: bloodbane.Dimension.Fixed(10.0f32),
+	}, theme))
+	bloodbane.ltest_reconcile(old, mut next)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	assert(stats1.layout_passes == 0u64)
+	assert(stats1.nodes_measured == 0u64)
+	assert(stats1.nodes_arranged == 0u64)
+	assert(stats1.text_measures == 0u64)
+	assert(bloodbane.ltest_rect_eq(next[nbutton].rel_rect, old[button].rel_rect))
+	assert(bloodbane.ltest_rect_eq(next[nprogress].rel_rect, old[progress].rel_rect))
+	match next[nbutton].kind {
+		NodeKind.Button { label, .. } => assert(label == "Go!"),
+		_ => assert(false),
+	}
+	match next[nprogress].kind {
+		NodeKind.Progress { value, .. } => assert(bloodbane.ltest_near(value, 0.95f32)),
+		_ => assert(false),
+	}
+}
+
+test "single label text change measures only the affected path and ancestors" {
+	let bounds = rect_new(0.0f32, 0.0f32, 240.0f32, 120.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let label = bloodbane.ltest_add(mut nodes, panel, node_label("A", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, bloodbane.Theme {}))
+	let stats0 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, metrics, mut scratch, mut stats0)
+	let _ = label
+
+	let old = nodes
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let npanel = bloodbane.ltest_add(mut next, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let nlabel = bloodbane.ltest_add(mut next, npanel, node_label("BB", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, bloodbane.Theme {}))
+	bloodbane.ltest_reconcile(old, mut next)
+	let oracle = layout_oracle(mut next, bounds, metrics)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats1)
+	assert(bloodbane.ltest_matches_oracle(next, oracle))
+	assert(stats1.layout_passes == 1u64)
+	assert(stats1.nodes_measured == 3u64)
+	assert(stats1.nodes_arranged == 2u64)
+	assert(stats1.text_measures == 1u64)
+	assert(bloodbane.ltest_rect_is(next[nlabel].rel_rect, 0.0f32, 0.0f32, 20.0f32, 10.0f32))
+}
+
+test "root bounds resize arranges without remeasuring text" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, bloodbane.Theme {}))
+	let label = bloodbane.ltest_add(mut nodes, panel, node_label("Hello", bloodbane.LabelOpts {}, bloodbane.Theme {}))
+	let bounds0 = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let stats0 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds0, metrics, mut scratch, mut stats0)
+	let _ = label
+	let bounds1 = rect_new(0.0f32, 0.0f32, 300.0f32, 120.0f32)
+	let oracle = layout_oracle(mut nodes, bounds1, metrics)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds1, metrics, mut scratch, mut stats1)
+	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
+	assert(stats1.layout_passes == 1u64)
+	assert(stats1.nodes_measured == 0u64)
+	assert(stats1.text_measures == 0u64)
+	assert(stats1.nodes_arranged == 3u64)
+	assert(bloodbane.ltest_rect_is(nodes[0u64].rel_rect, 0.0f32, 0.0f32, 300.0f32, 120.0f32))
+}
+
+test "metrics epoch change remeasures metric-dependent widgets only" {
+	let theme = bloodbane.Theme {}
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let label = bloodbane.ltest_add(mut nodes, 0u64, node_label("Hi", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let button = bloodbane.ltest_add(mut nodes, 0u64, node_button("OK", bloodbane.ButtonOpts {
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let auto_field = bloodbane.ltest_add(mut nodes, 0u64, node_field("type", "abc", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(150.0f32),
+	}, theme))
+	let fixed_field = bloodbane.ltest_add(mut nodes, 0u64, node_field("(empty)", "x", bloodbane.FieldOpts {
+		width: bloodbane.Dimension.Fixed(150.0f32),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}, theme))
+	let _ = label
+	let _ = button
+	let _ = auto_field
+	let m0 = bloodbane.LayoutTestMetrics { char_w: 10.0f32 }
+	let stats0 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, m0, mut scratch, mut stats0)
+	assert(stats0.nodes_measured == 5u64)
+	assert(stats0.text_measures == 4u64)
+	let fixed_rect0 = nodes[fixed_field].rel_rect
+
+	let m1 = bloodbane.LayoutTestMetrics { char_w: 20.0f32 }
+	layout_invalidate_metrics(mut nodes)
+	let oracle = layout_oracle(mut nodes, bounds, m1)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut nodes, bounds, m1, mut scratch, mut stats1)
+	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
+	assert(stats1.layout_passes == 1u64)
+	assert(stats1.nodes_measured == 4u64)
+	assert(stats1.text_measures == 4u64)
+	assert(bloodbane.ltest_rect_is(nodes[label].rel_rect, 0.0f32, 0.0f32, 40.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[button].rel_rect, 0.0f32, 10.0f32, 64.0f32, 24.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[fixed_field].rel_rect, fixed_rect0.x, fixed_rect0.y, fixed_rect0.w, fixed_rect0.h))
+	assert(node_is_field_kind(nodes[fixed_field].kind))
+}
+
+test "theme font size change dirties auto text widgets and matches oracle" {
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 100.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let theme0 = bloodbane.Theme {}
+	let nodes0: Vec<Node> = []
+	nodes0.push(node_root())
+	let panel0 = bloodbane.ltest_add(mut nodes0, 0u64, node_panel(bloodbane.PanelOpts {
+		padding: bloodbane.Insets.all(2.0f32),
+		gap: 2.0f32,
+	}, theme0))
+	let _ = bloodbane.ltest_add(mut nodes0, panel0, node_label("Hello", bloodbane.LabelOpts {}, theme0))
+	let _ = bloodbane.ltest_add(mut nodes0, panel0, node_button("OK", bloodbane.ButtonOpts {}, theme0))
+	let _ = bloodbane.ltest_add(mut nodes0, panel0, node_field("type", "abc", bloodbane.FieldOpts {}, theme0))
+	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, bounds, metrics, mut scratch)
+	let _ = stats0
+	let theme1 = bloodbane.Theme { font_size: 20.0f32 }
+	let nodes1: Vec<Node> = []
+	nodes1.push(node_root())
+	let panel1 = bloodbane.ltest_add(mut nodes1, 0u64, node_panel(bloodbane.PanelOpts {
+		padding: bloodbane.Insets.all(2.0f32),
+		gap: 2.0f32,
+	}, theme1))
+	let _ = bloodbane.ltest_add(mut nodes1, panel1, node_label("Hello", bloodbane.LabelOpts {}, theme1))
+	let _ = bloodbane.ltest_add(mut nodes1, panel1, node_button("OK", bloodbane.ButtonOpts {}, theme1))
+	let _ = bloodbane.ltest_add(mut nodes1, panel1, node_field("type", "abc", bloodbane.FieldOpts {}, theme1))
+	bloodbane.ltest_reconcile(nodes0, mut nodes1)
+	let oracle = layout_oracle(mut nodes1, bounds, metrics)
+	let stats1 = bloodbane.UiStats {}
+	layout_run(mut nodes1, bounds, metrics, mut scratch, mut stats1)
+	assert(bloodbane.ltest_matches_oracle(nodes1, oracle))
+	assert(stats1.layout_passes == 1u64)
+	assert(stats1.nodes_measured == 5u64)
+	assert(stats1.text_measures == 4u64)
+}
+
+test "NaN and negative layout inputs sanitize to finite geometry" {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let nan = std.f32.NAN
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		gap: nan,
+		padding: bloodbane.Insets.all(nan),
+		width: bloodbane.Dimension.Fixed(nan),
+		height: bloodbane.Dimension.Fixed(-5.0f32),
+		min_width: .Some(nan),
+		max_width: .Some(-1.0f32),
+		grow: nan,
+		shrink: nan,
+	}))
+	let a = bloodbane.ltest_add(mut nodes, row, node_label("A", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Fixed(nan),
+		height: bloodbane.Dimension.Fixed(-2.0f32),
+		margin: bloodbane.Insets.ltrb(-1.0f32, nan, -3.0f32, nan),
+	}, bloodbane.Theme {}))
+	let b = bloodbane.ltest_add(mut nodes, row, node_label("B", bloodbane.LabelOpts {
+		width: bloodbane.Dimension.Percent(nan),
+		height: bloodbane.Dimension.Percent(-10.0f32),
+	}, bloodbane.Theme {}))
+	let scratch = bloodbane.ltest_new_scratch()
+	let stats = bloodbane.ltest_frame_diff(mut nodes, rect_new(0.0f32, 0.0f32, 100.0f32, 50.0f32), bloodbane.ltest_default_metrics(), mut scratch)
+	let _ = stats
+	for i in 0..nodes.len() {
+		let r = nodes[i].rel_rect
+		assert(r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite())
+		assert(r.w >= 0.0f32 && r.h >= 0.0f32)
+	}
+	let _ = a
+	let _ = b
+}
+
+priv fn bloodbane.ltest_matrix_tree(variant: u64) -> Vec<Node> {
+	let theme = bloodbane.Theme {}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row_opts = match variant {
+		0u64 => bloodbane.RowOpts { width: bloodbane.Dimension.Fixed(200.0f32), height: bloodbane.Dimension.Fixed(60.0f32), align: bloodbane.Align.Start },
+		1u64 => bloodbane.RowOpts {
+			gap: 10.0f32,
+			justify: bloodbane.Justify.SpaceBetween,
+			align: bloodbane.Align.Center,
+			width: bloodbane.Dimension.Fixed(200.0f32),
+			height: bloodbane.Dimension.Fixed(60.0f32),
+		},
+		2u64 => bloodbane.RowOpts {
+			width: bloodbane.Dimension.Fixed(200.0f32),
+			height: bloodbane.Dimension.Fixed(40.0f32),
+		},
+		3u64 => bloodbane.RowOpts {
+			width: bloodbane.Dimension.Fixed(300.0f32),
+			height: bloodbane.Dimension.Fixed(20.0f32),
+		},
+		4u64 => bloodbane.RowOpts {
+			width: bloodbane.Dimension.Fixed(100.0f32),
+			height: bloodbane.Dimension.Fixed(10.0f32),
+		},
+		5u64 => bloodbane.RowOpts {
+			padding: bloodbane.Insets.ltrb(5.0f32, 10.0f32, 5.0f32, 10.0f32),
+			gap: 4.0f32,
+			width: bloodbane.Dimension.Fixed(200.0f32),
+			height: bloodbane.Dimension.Fixed(60.0f32),
+			align: bloodbane.Align.Start,
+		},
+		6u64 => bloodbane.RowOpts {
+			wrap: bloodbane.Wrap.Wrap,
+			gap: 5.0f32,
+			align: bloodbane.Align.Start,
+			align_content: bloodbane.Align.Start,
+			width: bloodbane.Dimension.Fixed(100.0f32),
+			height: bloodbane.Dimension.Fixed(100.0f32),
+		},
+		7u64 => bloodbane.RowOpts {
+			wrap: bloodbane.Wrap.Wrap,
+			align: bloodbane.Align.Start,
+			align_content: bloodbane.Align.Center,
+			width: bloodbane.Dimension.Fixed(100.0f32),
+			height: bloodbane.Dimension.Fixed(100.0f32),
+		},
+		8u64 => bloodbane.RowOpts {
+			width: bloodbane.Dimension.Fixed(200.0f32),
+			height: bloodbane.Dimension.Fixed(10.0f32),
+			align: bloodbane.Align.Start,
+		},
+		_ => bloodbane.RowOpts {
+			gap: std.f32.NAN,
+			padding: bloodbane.Insets.all(std.f32.NAN),
+			width: bloodbane.Dimension.Fixed(std.f32.NAN),
+			height: bloodbane.Dimension.Fixed(-3.0f32),
+		},
+	}
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(row_opts))
+	match variant {
+		0u64 | 1u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(50.0f32, 20.0f32))
+			let _ = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+		},
+		2u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(100.0f32),
+				height: bloodbane.Dimension.Fixed(10.0f32),
+				shrink: 1.0f32,
+			}, theme))
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(100.0f32),
+				height: bloodbane.Dimension.Fixed(10.0f32),
+				shrink: 3.0f32,
+			}, theme))
+		},
+		3u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(50.0f32),
+				height: bloodbane.Dimension.Fixed(20.0f32),
+				grow: 1.0f32,
+			}, theme))
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(50.0f32),
+				height: bloodbane.Dimension.Fixed(20.0f32),
+				grow: 3.0f32,
+			}, theme))
+		},
+		4u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(20.0f32),
+				height: bloodbane.Dimension.Fixed(10.0f32),
+				grow: 1.0f32,
+				max_width: .Some(30.0f32),
+			}, theme))
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(20.0f32),
+				height: bloodbane.Dimension.Fixed(10.0f32),
+				grow: 1.0f32,
+			}, theme))
+		},
+		5u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				height: bloodbane.Dimension.Fixed(20.0f32),
+				margin: bloodbane.Insets.xy(2.0f32, 3.0f32),
+			}, theme))
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Percent(50.0f32),
+				height: bloodbane.Dimension.Fixed(10.0f32),
+				align_self: .Some(bloodbane.Align.Center),
+			}, theme))
+		},
+		6u64 => {
+			for _ in 0..5u64 {
+				let _ = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+			}
+		},
+		7u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(60.0f32, 10.0f32))
+			let _ = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(60.0f32, 10.0f32))
+		},
+		8u64 => {
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(100.0f32),
+				height: bloodbane.Dimension.Fixed(10.0f32),
+				basis: bloodbane.Dimension.Fixed(40.0f32),
+			}, theme))
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("A", bloodbane.LabelOpts {
+				size: 10.0f32,
+				height: bloodbane.Dimension.Fixed(10.0f32),
+			}, theme))
+		},
+		_ => {
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("A", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Fixed(std.f32.NAN),
+				height: bloodbane.Dimension.Fixed(-2.0f32),
+			}, theme))
+			let _ = bloodbane.ltest_add(mut nodes, row, node_label("B", bloodbane.LabelOpts {
+				width: bloodbane.Dimension.Percent(std.f32.NAN),
+				height: bloodbane.Dimension.Percent(-1.0f32),
+			}, theme))
+		},
+	}
+	nodes
+}
+
+test "differential matrix matches the oracle across style, structure and resize mutations" {
+	let bounds = rect_new(0.0f32, 0.0f32, 240.0f32, 120.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let old: Vec<Node> = []
+	let nodes0 = bloodbane.ltest_matrix_tree(0u64)
+	bloodbane.ltest_reconcile(old, mut nodes0)
+	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, bounds, metrics, mut scratch)
+	let _ = stats0
+	// Build the scripted sequence so each frame compares with the previous arena.
+	let prev = nodes0
+	for frame in 1u64..10u64 {
+		let next = bloodbane.ltest_matrix_tree(frame)
+		bloodbane.ltest_reconcile(prev, mut next)
+		let stats = bloodbane.ltest_frame_diff(mut next, bounds, metrics, mut scratch)
+		let _ = stats
+		prev = next
+	}
+}
+
+test "differential sequence with retained arena and insert/remove" {
+	let bounds = rect_new(0.0f32, 0.0f32, 240.0f32, 120.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes0 = bloodbane.ltest_matrix_tree(0u64)
+	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, bounds, metrics, mut scratch)
+	let _ = stats0
+	let frame1 = bloodbane.ltest_matrix_tree(6u64)
+	bloodbane.ltest_reconcile(nodes0, mut frame1)
+	let stats1 = bloodbane.ltest_frame_diff(mut frame1, bounds, metrics, mut scratch)
+	assert(stats1.layout_passes == 1u64)
+	let frame2 = bloodbane.ltest_matrix_tree(8u64)
+	bloodbane.ltest_reconcile(frame1, mut frame2)
+	let stats2 = bloodbane.ltest_frame_diff(mut frame2, bounds, metrics, mut scratch)
+	assert(stats2.layout_passes == 1u64)
+	let frame3 = bloodbane.ltest_matrix_tree(1u64)
+	bloodbane.ltest_reconcile(frame2, mut frame3)
+	let _ = bloodbane.ltest_frame_diff(mut frame3, bounds, metrics, mut scratch)
+}
+
+test "tag reorder preserves identity and retained field state" {
+	let theme = bloodbane.Theme {}
+	let bounds = rect_new(0.0f32, 0.0f32, 200.0f32, 120.0f32)
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	let nodes0: Vec<Node> = []
+	nodes0.push(node_root())
+	let root_path = nodes0[0u64].path
+	let ids = [1u64, 2u64, 3u64]
+	for i in 0..3u64 {
+		let id = ids[i]
+		let tag_path = node_path_tag(root_path, id)
+		let f = node_field("", "v${id}", bloodbane.FieldOpts {
+			width: bloodbane.Dimension.Fixed(120.0f32),
+			height: bloodbane.Dimension.Fixed(30.0f32),
+		}, theme)
+		let f2 = f
+		f2.path = node_path_child(tag_path, 0u64)
+		let idx = nodes0.len()
+		nodes0.push(f2)
+		node_link_child(mut nodes0, 0u64, idx)
+	}
+	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, bounds, metrics, mut scratch)
+	let _ = stats0
+	let old = nodes0
+	// Record retained state keyed by tag path.
+	let tag1 = node_path_child(node_path_tag(root_path, 1u64), 0u64)
+	let tag2 = node_path_child(node_path_tag(root_path, 2u64), 0u64)
+	let tag3 = node_path_child(node_path_tag(root_path, 3u64), 0u64)
+	for i in 0..old.len() {
+		if old[i].path == tag1 {
+			old[i].state.caret = 1u64
+			old[i].state.anchor = 0u64
+			old[i].state.dragging = true
+			old[i].state.hovered = true
+		} else if old[i].path == tag2 {
+			old[i].state.caret = 2u64
+			old[i].state.anchor = 2u64
+		}
+	}
+
+	// Reorder list tags: 3, 1, 2. Paths stay stable; layout ordinals change.
+	let nodes1: Vec<Node> = []
+	nodes1.push(node_root())
+	let order = [3u64, 1u64, 2u64]
+	for i in 0..3u64 {
+		let id = order[i]
+		let tag_path = node_path_tag(root_path, id)
+		let f = node_field("", "v${id}", bloodbane.FieldOpts {
+			width: bloodbane.Dimension.Fixed(120.0f32),
+			height: bloodbane.Dimension.Fixed(30.0f32),
+		}, theme)
+		let f2 = f
+		f2.path = node_path_child(tag_path, 0u64)
+		let idx = nodes1.len()
+		nodes1.push(f2)
+		node_link_child(mut nodes1, 0u64, idx)
+	}
+	bloodbane.ltest_reconcile(old, mut nodes1)
+	// Matched nodes had their layout ordinal changed and are dirty before layout.
+	let reordered_dirty = 0u64
+	let first1 = 0u64
+	let second2 = 0u64
+	let third3 = 0u64
+	for i in 1..nodes1.len() {
+		let n = nodes1[i]
+		if n.self_dirty {
+			reordered_dirty += 1u64
+		}
+		if n.path == tag1 {
+			first1 = i
+			assert(!n.self_dirty == false)
+			assert(n.state.caret == 1u64 && n.state.anchor == 0u64 && n.state.dragging && n.state.hovered)
+			assert(n.ordinal == 1u64)
+		} else if n.path == tag2 {
+			second2 = i
+			assert(n.self_dirty)
+			assert(n.state.caret == 2u64 && n.state.anchor == 2u64)
+			assert(n.ordinal == 2u64)
+		} else if n.path == tag3 {
+			third3 = i
+			assert(n.self_dirty)
+			assert(n.ordinal == 0u64)
+		}
+	}
+	assert(reordered_dirty == 3u64)
+	assert(first1 != 0u64 && second2 != 0u64 && third3 != 0u64)
+	let stats1 = bloodbane.ltest_frame_diff(mut nodes1, bounds, metrics, mut scratch)
+	assert(stats1.layout_passes == 1u64)
+	// Reordered positions: tag3 y=1*30, tag1 y=2*30, tag2 y=0 (root gap 0).
+	assert(bloodbane.ltest_rect_is(nodes1[first1].rel_rect, 0.0f32, 30.0f32, 120.0f32, 30.0f32))
+	assert(bloodbane.ltest_rect_is(nodes1[second2].rel_rect, 0.0f32, 60.0f32, 120.0f32, 30.0f32))
+	assert(bloodbane.ltest_rect_is(nodes1[third3].rel_rect, 0.0f32, 0.0f32, 120.0f32, 30.0f32))
+}
+
+test "identity mixing is deterministic, FNV tags are stable and duplicate tags match deterministically" {
+	assert(node_path_root() == NODE_ROOT_PATH)
+	assert(node_path_child(NODE_ROOT_PATH, 0u64) == node_path_child(NODE_ROOT_PATH, 0u64))
+	assert(node_path_child(NODE_ROOT_PATH, 0u64) != node_path_child(NODE_ROOT_PATH, 1u64))
+	assert(node_tag_hash_str("save") == 0x96A5E18BF857C28u64)
+	assert(node_tag_hash_str("cancel") == 0x47E83EAA4B387E3Bu64)
+	let t = node_path_tag(NODE_ROOT_PATH, 7u64)
+	assert(t == node_path_tag(NODE_ROOT_PATH, 7u64))
+	assert(t != node_path_child(NODE_ROOT_PATH, 7u64))
+	// Tag path does not include the position ordinal, so reordering keeps it.
+	let s1 = node_path_tag(node_path_child(NODE_ROOT_PATH, 0u64), 7u64)
+	let s2 = node_path_tag(node_path_child(NODE_ROOT_PATH, 1u64), 7u64)
+	assert(s1 != s2)
+	// Duplicate tags produce identical deterministic paths and first-unmatched matching.
+	let theme = bloodbane.Theme {}
+	let old: Vec<Node> = []
+	old.push(node_root())
+	for i in 0..2u64 {
+		let tag_path = node_path_tag(NODE_ROOT_PATH, 9u64)
+		let f = node_field("", "d${i}", bloodbane.FieldOpts {
+			width: bloodbane.Dimension.Fixed(80.0f32),
+			height: bloodbane.Dimension.Fixed(24.0f32),
+		}, theme)
+		let f2 = f
+		f2.path = node_path_child(tag_path, 0u64)
+		f2.state.caret = i
+		let idx = old.len()
+		old.push(f2)
+		node_link_child(mut old, 0u64, idx)
+	}
+	assert(old[1u64].path == old[2u64].path)
+	let next: Vec<Node> = []
+	next.push(node_root())
+	for i in 0..2u64 {
+		let tag_path = node_path_tag(NODE_ROOT_PATH, 9u64)
+		let f = node_field("", "d${i}", bloodbane.FieldOpts {
+			width: bloodbane.Dimension.Fixed(80.0f32),
+			height: bloodbane.Dimension.Fixed(24.0f32),
+		}, theme)
+		let f2 = f
+		f2.path = node_path_child(tag_path, 0u64)
+		let idx = next.len()
+		next.push(f2)
+		node_link_child(mut next, 0u64, idx)
+	}
+	bloodbane.ltest_reconcile(old, mut next)
+	// First-unmatched: next[1] takes old[1], next[2] takes old[2].
+	assert(next[1u64].state.caret == 0u64)
+	assert(next[2u64].state.caret == 1u64)
+}
+
+test "builder frame root scope matches root identity helpers" {
+	let f = builder_root_frame()
+	assert(f.node == 0u64)
+	assert(f.ordinal == 0u64)
+	assert(f.path == NODE_ROOT_PATH)
+	let child_path = node_path_child(f.path, 0u64)
+	let tag_path = node_path_tag(f.path, 42u64)
+	assert(child_path != tag_path)
+}

@@ -1,0 +1,650 @@
+namespace bloodbane
+
+// Internal flexbox solver over the retained node arena. All geometry is
+// parent-relative and written into `Node.rel_rect`.
+
+@derive(std.Show)
+priv struct FlexItem {
+	pub child: u64 = 0u64
+	pub base_main: f32 = 0.0f32
+	pub main: f32 = 0.0f32
+	pub cross: f32 = 0.0f32
+	pub min_main: f32 = 0.0f32
+	pub max_main: Option<f32> = .None
+	pub min_cross: f32 = 0.0f32
+	pub max_cross: Option<f32> = .None
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub mms: f32 = 0.0f32
+	pub mme: f32 = 0.0f32
+	pub mcs: f32 = 0.0f32
+	pub mce: f32 = 0.0f32
+	pub frozen: bool = false
+	pub main_pos: f32 = 0.0f32
+	pub cross_auto: bool = true
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+@derive(Copy, std.Show)
+priv struct FlexLine {
+	pub start: u64 = 0u64
+	pub end: u64 = 0u64
+	pub cross: f32 = 0.0f32
+}
+
+/// Reusable scratch buffers for the flex solver. Keep one per UI and pass it
+/// across layout calls so solving a dirty container does not allocate.
+priv struct LayoutScratch {
+	pub items: Vec<FlexItem> = []
+	pub lines: Vec<FlexLine> = []
+}
+
+priv fn layout_scratch_new() -> LayoutScratch {
+	LayoutScratch {}
+}
+
+priv fn nonneg(v: f32) -> f32 {
+	if v.is_finite() && v > 0.0f32 { v } else { 0.0f32 }
+}
+
+priv fn finite(v: f32, fallback: f32) -> f32 {
+	if v.is_finite() { v } else { fallback }
+}
+
+priv fn sanitize_insets(insets: bloodbane.Insets) -> bloodbane.Insets {
+	bloodbane.Insets {
+		left: nonneg(insets.left),
+		top: nonneg(insets.top),
+		right: nonneg(insets.right),
+		bottom: nonneg(insets.bottom),
+	}
+}
+
+priv fn sanitize_dimension(d: bloodbane.Dimension) -> bloodbane.Dimension {
+	match d {
+		bloodbane.Dimension.Auto => bloodbane.Dimension.Auto,
+		bloodbane.Dimension.Fixed(v) => bloodbane.Dimension.Fixed(nonneg(v)),
+		bloodbane.Dimension.Percent(p) => bloodbane.Dimension.Percent(nonneg(p)),
+	}
+}
+
+priv fn sanitize_bound(bound: Option<f32>) -> Option<f32> {
+	match bound {
+		.Some(v) => if v.is_finite() && v >= 0.0f32 { .Some(v) } else { .None },
+		.None => .None,
+	}
+}
+
+priv fn sanitize_style(style: FlexStyle) -> FlexStyle {
+	let gap = finite(style.gap, 0.0f32)
+	let grow = finite(style.grow, 0.0f32)
+	let shrink = finite(style.shrink, 1.0f32)
+	FlexStyle {
+		direction: style.direction,
+		wrap: style.wrap,
+		justify: style.justify,
+		align: style.align,
+		align_content: style.align_content,
+		gap: if gap > 0.0f32 { gap } else { 0.0f32 },
+		padding: sanitize_insets(style.padding),
+		margin: sanitize_insets(style.margin),
+		width: sanitize_dimension(style.width),
+		height: sanitize_dimension(style.height),
+		min_width: sanitize_bound(style.min_width),
+		max_width: sanitize_bound(style.max_width),
+		min_height: sanitize_bound(style.min_height),
+		max_height: sanitize_bound(style.max_height),
+		grow: if grow > 0.0f32 { grow } else { 0.0f32 },
+		shrink: if shrink > 0.0f32 { shrink } else { 0.0f32 },
+		basis: sanitize_dimension(style.basis),
+		align_self: style.align_self,
+	}
+}
+
+priv fn clamp_box(value: f32, min_v: f32, max_v: Option<f32>) -> f32 {
+	let lo = nonneg(min_v)
+	let v = nonneg(value)
+	let v = if v < lo { lo } else { v }
+	match max_v {
+		.Some(raw) => {
+			let cap = nonneg(raw)
+			let cap = if cap < lo { lo } else { cap }
+			if v > cap { cap } else { v }
+		},
+		.None => v,
+	}
+}
+
+priv fn main_min(style: FlexStyle, row: bool) -> f32 {
+	let bound = if row { style.min_width } else { style.min_height }
+	match bound {
+		.Some(v) => nonneg(v),
+		.None => 0.0f32,
+	}
+}
+
+priv fn main_max(style: FlexStyle, row: bool) -> Option<f32> {
+	if row { style.max_width } else { style.max_height }
+}
+
+priv fn cross_min(style: FlexStyle, row: bool) -> f32 {
+	let bound = if row { style.min_height } else { style.min_width }
+	match bound {
+		.Some(v) => nonneg(v),
+		.None => 0.0f32,
+	}
+}
+
+priv fn cross_max(style: FlexStyle, row: bool) -> Option<f32> {
+	if row { style.max_height } else { style.max_width }
+}
+
+priv fn resolve_dimension(dim: bloodbane.Dimension, available: f32, intrinsic: f32) -> f32 {
+	match dim {
+		bloodbane.Dimension.Auto => intrinsic,
+		bloodbane.Dimension.Fixed(v) => nonneg(v),
+		bloodbane.Dimension.Percent(p) => nonneg(available * p / 100.0f32),
+	}
+}
+
+priv fn intrinsic_dimension(dim: bloodbane.Dimension, fallback: f32) -> f32 {
+	match dim {
+		bloodbane.Dimension.Fixed(v) => nonneg(v),
+		_ => fallback,
+	}
+}
+
+priv fn text_line_height<M: ?Discard + bloodbane.TextLayout>(metrics: M, size: f32) -> f32 {
+	if !(size > 0.0f32) || !size.is_finite() {
+		return 0.0f32
+	}
+	let offset = bloodbane.TextLayout.text_center_offset(metrics, size)
+	if offset.is_finite() && offset > 0.0f32 { offset * 2.0f32 } else { 0.0f32 }
+}
+
+priv fn text_width_counted<M: ?Discard + bloodbane.TextLayout>(
+	metrics: M,
+	text: str,
+	size: f32,
+	mut stats: bloodbane.UiStats,
+) -> f32 {
+	if text.is_empty() || !(size > 0.0f32) || !size.is_finite() {
+		return 0.0f32
+	}
+	stats.text_measures += 1u64
+	nonneg(bloodbane.TextLayout.text_width(metrics, text, size))
+}
+
+/// Computes one node's intrinsic border-box size from its sanitized style and
+/// the already-measured intrinsic sizes of its children.
+///
+/// Labels use text width and `2*center_offset`. Buttons and toggles use text
+/// width plus `2*pad_x` horizontally and `max(line_height, 24)` vertically.
+/// Fields use `max(width(value), width(placeholder)) + 2*pad_x` and
+/// `max(line_height, 24)`. Progress bars have zero intrinsic size. Containers
+/// recursively sum child intrinsic sizes with basis, min/max, margins, padding
+/// and gap. Text is only measured when width or height is auto; fixed-both
+/// widgets keep empty measure inputs.
+priv fn intrinsic_box<M: ?Discard + bloodbane.TextLayout>(
+	nodes: Vec<Node>,
+	idx: u64,
+	metrics: M,
+	mut stats: bloodbane.UiStats,
+) -> (f32, f32) {
+	let style = flex_style_copy(nodes[idx].style)
+	let row = style.direction == FlowDirection.Row
+	let content_w = 0.0f32
+	let content_h = 0.0f32
+	match nodes[idx].kind {
+		NodeKind.Root
+			| NodeKind.Column
+			| NodeKind.Row
+			| NodeKind.Panel { .. } => {
+			if nodes[idx].child_count > 0u64 {
+				let gap = nonneg(style.gap)
+				let main_sum = 0.0f32
+				let cross_max_v = 0.0f32
+				let child = nodes[idx].first_child
+				let count = 0u64
+				while child != NODE_NONE {
+					let child_style = flex_style_copy(nodes[child].style)
+					let ibw = nodes[child].intrinsic_w
+					let ibh = nodes[child].intrinsic_h
+					let intrinsic_main = if row { ibw } else { ibh }
+					let intrinsic_cross = if row { ibh } else { ibw }
+					let main_sized = match child_style.basis {
+						bloodbane.Dimension.Fixed(v) => nonneg(v),
+						bloodbane.Dimension.Auto => intrinsic_main,
+						bloodbane.Dimension.Percent(_) => intrinsic_main,
+					}
+					let child_main = clamp_box(main_sized, main_min(child_style, row), main_max(child_style, row))
+					let child_cross = clamp_box(intrinsic_cross, cross_min(child_style, row), cross_max(child_style, row))
+					let margin = child_style.margin
+					let outer_main = child_main + (if row { margin.left + margin.right } else { margin.top + margin.bottom })
+					let outer_cross = child_cross + (if row { margin.top + margin.bottom } else { margin.left + margin.right })
+					main_sum += outer_main
+					if outer_cross > cross_max_v { cross_max_v = outer_cross }
+					count += 1u64
+					child = nodes[child].next_sibling
+				}
+				if count > 1u64 {
+					main_sum += gap * (count - 1u64).to_f32()
+				}
+				if row {
+					content_w = main_sum
+					content_h = cross_max_v
+				} else {
+					content_w = cross_max_v
+					content_h = main_sum
+				}
+			}
+		},
+		NodeKind.Label { .. } => {
+			if !nodes[idx].measure_a.is_empty() && nodes[idx].measure_size > 0.0f32 && nodes[idx].measure_size.is_finite() {
+				content_w = text_width_counted(metrics, nodes[idx].measure_a, nodes[idx].measure_size, mut stats)
+				content_h = text_line_height(metrics, nodes[idx].measure_size)
+			}
+		},
+		NodeKind.Button { pad_x, .. } | NodeKind.Toggle { pad_x, .. } => {
+			let text_w = text_width_counted(metrics, nodes[idx].measure_a, nodes[idx].measure_size, mut stats)
+			let line_h = text_line_height(metrics, nodes[idx].measure_size)
+			content_w = nonneg(text_w + pad_x * 2.0f32)
+			content_h = std.f32.max(nonneg(line_h), 24.0f32)
+		},
+		NodeKind.Field { pad_x, .. } => {
+			let value_w = text_width_counted(metrics, nodes[idx].measure_a, nodes[idx].measure_size, mut stats)
+			let placeholder_w = text_width_counted(metrics, nodes[idx].measure_b, nodes[idx].measure_size, mut stats)
+			let widest = std.f32.max(value_w, placeholder_w)
+			let line_h = text_line_height(metrics, nodes[idx].measure_size)
+			content_w = nonneg(widest + pad_x * 2.0f32)
+			content_h = std.f32.max(nonneg(line_h), 24.0f32)
+		},
+		NodeKind.Progress { .. } => {},
+	}
+	let pad = style.padding
+	let auto_w = nonneg(content_w + pad.left + pad.right)
+	let auto_h = nonneg(content_h + pad.top + pad.bottom)
+	let width = clamp_box(intrinsic_dimension(style.width, auto_w), main_min(style, true), main_max(style, true))
+	let height = clamp_box(intrinsic_dimension(style.height, auto_h), main_min(style, false), main_max(style, false))
+	(width, height)
+}
+
+priv fn build_items(
+	nodes: Vec<Node>,
+	parent_idx: u64,
+	inner_w: f32,
+	inner_h: f32,
+	mut items: Vec<FlexItem>,
+) {
+	items.clear()
+	let container_style = flex_style_copy(nodes[parent_idx].style)
+	let row = container_style.direction == FlowDirection.Row
+	let main_size = if row { inner_w } else { inner_h }
+	let cross_size = if row { inner_h } else { inner_w }
+	let child_idx = nodes[parent_idx].first_child
+	while child_idx != NODE_NONE {
+		let style = flex_style_copy(nodes[child_idx].style)
+		let ibw = nodes[child_idx].intrinsic_w
+		let ibh = nodes[child_idx].intrinsic_h
+		let intrinsic_main = if row { ibw } else { ibh }
+		let intrinsic_cross = if row { ibh } else { ibw }
+		let base_raw = match style.basis {
+			bloodbane.Dimension.Auto => {
+				let dim = if row { style.width } else { style.height }
+				resolve_dimension(dim, main_size, intrinsic_main)
+			},
+			bloodbane.Dimension.Fixed(v) => nonneg(v),
+			bloodbane.Dimension.Percent(p) => nonneg(main_size * p / 100.0f32),
+		}
+		let base_main = clamp_box(base_raw, main_min(style, row), main_max(style, row))
+		let cross_dim = if row { style.height } else { style.width }
+		let cross_raw = resolve_dimension(cross_dim, cross_size, intrinsic_cross)
+		let cross_val = clamp_box(cross_raw, cross_min(style, row), cross_max(style, row))
+		let margin = style.margin
+		let (mms, mme, mcs, mce) = if row {
+			(margin.left, margin.right, margin.top, margin.bottom)
+		} else {
+			(margin.top, margin.bottom, margin.left, margin.right)
+		}
+		let cross_auto = match cross_dim {
+			bloodbane.Dimension.Auto => true,
+			_ => false,
+		}
+		items.push(FlexItem {
+			child: child_idx,
+			base_main: base_main,
+			main: base_main,
+			cross: cross_val,
+			min_main: main_min(style, row),
+			max_main: main_max(style, row),
+			min_cross: cross_min(style, row),
+			max_cross: cross_max(style, row),
+			grow: style.grow,
+			shrink: style.shrink,
+			mms: mms,
+			mme: mme,
+			mcs: mcs,
+			mce: mce,
+			frozen: false,
+			main_pos: 0.0f32,
+			cross_auto: cross_auto,
+			align_self: style.align_self,
+		})
+		child_idx = nodes[child_idx].next_sibling
+	}
+}
+
+priv fn resolve_line_main(
+	mut items: Vec<FlexItem>,
+	start: u64,
+	end: u64,
+	main_size: f32,
+	gap: f32,
+) {
+	let n = end - start
+	if n == 0u64 {
+		return ()
+	}
+	let gap_total = if n > 1u64 { gap * (n - 1u64).to_f32() } else { 0.0f32 }
+	let margin_sum = 0.0f32
+	let base_total = 0.0f32
+	for i in start..end {
+		let it = items[i]
+		let r = it
+		r.main = r.base_main
+		r.frozen = false
+		items[i] = r
+		margin_sum += it.mms + it.mme
+		base_total += it.base_main
+	}
+	let initial_free = main_size - gap_total - margin_sum - base_total
+	if initial_free == 0.0f32 || !initial_free.is_finite() {
+		return ()
+	}
+	let growing = initial_free > 0.0f32
+	let iterations = 0u64
+	while iterations <= n + 1u64 {
+		iterations += 1u64
+		let unfrozen = 0u64
+		let frozen_sum = 0.0f32
+		let base_unfrozen = 0.0f32
+		let grow_sum = 0.0f32
+		let shrink_sum = 0.0f32
+		for i in start..end {
+			let it = items[i]
+			if it.frozen {
+				frozen_sum += it.main
+			} else {
+				unfrozen += 1u64
+				base_unfrozen += it.base_main
+				grow_sum += it.grow
+				shrink_sum += it.shrink * it.base_main
+			}
+		}
+		if unfrozen == 0u64 {
+			break ()
+		}
+		let remaining = main_size - gap_total - margin_sum - frozen_sum
+		let free = remaining - base_unfrozen
+		if growing && !(grow_sum > 0.0f32) {
+			for i in start..end {
+				if !items[i].frozen {
+					let r = items[i]
+					r.main = r.base_main
+					r.frozen = true
+					items[i] = r
+				}
+			}
+			break ()
+		}
+		if !growing && !(shrink_sum > 0.0f32) {
+			for i in start..end {
+				if !items[i].frozen {
+					let r = items[i]
+					r.main = r.base_main
+					r.frozen = true
+					items[i] = r
+				}
+			}
+			break ()
+		}
+		let violation = false
+		for i in start..end {
+			let it = items[i]
+			if !it.frozen {
+				let proposed = if growing {
+					it.base_main + free * (it.grow / grow_sum)
+				} else {
+					it.base_main + free * ((it.shrink * it.base_main) / shrink_sum)
+				}
+				let proposed = nonneg(proposed)
+				let clamped = clamp_box(proposed, it.min_main, it.max_main)
+				let r = it
+				r.main = clamped
+				if clamped != proposed {
+					violation = true
+					r.frozen = true
+				}
+				items[i] = r
+			}
+		}
+		if !violation {
+			for i in start..end {
+				if !items[i].frozen {
+					let r = items[i]
+					r.frozen = true
+					items[i] = r
+				}
+			}
+			break ()
+		}
+	}
+}
+
+priv fn place_line_main(
+	mut items: Vec<FlexItem>,
+	start: u64,
+	end: u64,
+	main_size: f32,
+	gap: f32,
+	justify: bloodbane.Justify,
+) {
+	let n = end - start
+	if n == 0u64 {
+		return ()
+	}
+	let gap_total = if n > 1u64 { gap * (n - 1u64).to_f32() } else { 0.0f32 }
+	let used = 0.0f32
+	for i in start..end {
+		let it = items[i]
+		used += it.main + it.mms + it.mme
+	}
+	let free = main_size - gap_total - used
+	let offset = 0.0f32
+	let between = gap
+	match justify {
+		bloodbane.Justify.Start => {},
+		bloodbane.Justify.Center => { offset = free * 0.5f32 },
+		bloodbane.Justify.End => { offset = free },
+		bloodbane.Justify.SpaceBetween => {
+			if n > 1u64 && free > 0.0f32 {
+				between = gap + free / (n - 1u64).to_f32()
+			}
+		},
+		bloodbane.Justify.SpaceAround => {
+			if free > 0.0f32 {
+				let extra = free / n.to_f32()
+				offset = extra * 0.5f32
+				between = gap + extra
+			}
+		},
+		bloodbane.Justify.SpaceEvenly => {
+			if free > 0.0f32 {
+				let extra = free / (n + 1u64).to_f32()
+				offset = extra
+				between = gap + extra
+			}
+		},
+	}
+	let cursor = offset
+	for i in start..end {
+		let it = items[i]
+		cursor += it.mms
+		it.main_pos = cursor
+		cursor += it.main + it.mme
+		items[i] = it
+		if i + 1u64 < end {
+			cursor += between
+		}
+	}
+}
+
+/// Solves the layout of `parent_idx`'s children and writes their parent-relative
+/// rectangles. Reuses `scratch.items` and `scratch.lines`; allocates nothing
+/// once warmed. A child is marked `arrange_dirty` when its width or height
+/// changes so its own subtree is rearranged.
+priv fn solve_children(
+	mut nodes: Vec<Node>,
+	parent_idx: u64,
+	mut scratch: LayoutScratch,
+) {
+	if nodes[parent_idx].child_count == 0u64 {
+		return ()
+	}
+	let style = flex_style_copy(nodes[parent_idx].style)
+	let pad = style.padding
+	let inner_x = pad.left
+	let inner_y = pad.top
+	let inner_w = nonneg(nodes[parent_idx].rel_rect.w - pad.left - pad.right)
+	let inner_h = nonneg(nodes[parent_idx].rel_rect.h - pad.top - pad.bottom)
+	let row = style.direction == FlowDirection.Row
+	let main_size = if row { inner_w } else { inner_h }
+	let cross_size = if row { inner_h } else { inner_w }
+	let gap = nonneg(style.gap)
+	let wrap = style.wrap == bloodbane.Wrap.Wrap
+	build_items(nodes, parent_idx, inner_w, inner_h, mut scratch.items)
+	if scratch.items.len() == 0u64 {
+		return ()
+	}
+	scratch.lines.clear()
+	let line_start = 0u64
+	let line_used = 0.0f32
+	let i = 0u64
+	while i < scratch.items.len() {
+		let it = scratch.items[i]
+		let outer = it.base_main + it.mms + it.mme
+		if wrap && i > line_start && line_used + gap + outer > main_size + 0.0001f32 {
+			scratch.lines.push(FlexLine { start: line_start, end: i, cross: 0.0f32 })
+			line_start = i
+			line_used = outer
+		} else if i == line_start {
+			line_used = outer
+		} else {
+			line_used += gap + outer
+		}
+		i += 1u64
+	}
+	scratch.lines.push(FlexLine { start: line_start, end: scratch.items.len(), cross: 0.0f32 })
+	let li = 0u64
+	while li < scratch.lines.len() {
+		let line = scratch.lines[li]
+		resolve_line_main(mut scratch.items, line.start, line.end, main_size, gap)
+		place_line_main(mut scratch.items, line.start, line.end, main_size, gap, style.justify)
+		let line_cross = 0.0f32
+		for j in line.start..line.end {
+			let it = scratch.items[j]
+			let outer_cross = it.cross + it.mcs + it.mce
+			if outer_cross > line_cross { line_cross = outer_cross }
+		}
+		if !wrap && scratch.lines.len() == 1u64 {
+			line_cross = cross_size
+		}
+		let updated = scratch.lines[li]
+		updated.cross = line_cross
+		scratch.lines[li] = updated
+		li += 1u64
+	}
+	let line_count = scratch.lines.len()
+	let total_cross = 0.0f32
+	for li2 in 0..line_count {
+		total_cross += scratch.lines[li2].cross
+	}
+	if line_count > 1u64 {
+		total_cross += gap * (line_count - 1u64).to_f32()
+	}
+	let free_cross = cross_size - total_cross
+	let line_offset = 0.0f32
+	if wrap {
+		match style.align_content {
+			bloodbane.Align.Stretch => {
+				if free_cross > 0.0f32 {
+					let add = free_cross / line_count.to_f32()
+					for li3 in 0..line_count {
+						let l = scratch.lines[li3]
+						l.cross += add
+						scratch.lines[li3] = l
+					}
+				}
+			},
+			bloodbane.Align.Center => { line_offset = free_cross * 0.5f32 },
+			bloodbane.Align.End => { line_offset = free_cross },
+			bloodbane.Align.Start => {},
+		}
+	}
+	let line_cursor = line_offset
+	let li4 = 0u64
+	while li4 < line_count {
+		let line = scratch.lines[li4]
+		let j = line.start
+		while j < line.end {
+			let it = scratch.items[j]
+			let child_idx = it.child
+			let align = match it.align_self {
+				.Some(a) => a,
+				.None => style.align,
+			}
+			let cross_val = it.cross
+			if align == bloodbane.Align.Stretch && it.cross_auto {
+				cross_val = clamp_box(nonneg(line.cross - it.mcs - it.mce), it.min_cross, it.max_cross)
+			}
+			let avail = line.cross - it.mcs - it.mce - cross_val
+			let cross_pos = match align {
+				bloodbane.Align.Center => it.mcs + avail * 0.5f32,
+				bloodbane.Align.End => it.mcs + avail,
+				_ => it.mcs,
+			}
+			let main_pos = it.main_pos
+			let (x, y, w, h) = if row {
+				(
+					inner_x + main_pos,
+					inner_y + line_cursor + cross_pos,
+					it.main,
+					cross_val,
+				)
+			} else {
+				(
+					inner_x + line_cursor + cross_pos,
+					inner_y + main_pos,
+					cross_val,
+					it.main,
+				)
+			}
+			let new_rect = rect_new(
+				finite(x, inner_x),
+				finite(y, inner_y),
+				nonneg(w),
+				nonneg(h),
+			)
+			let old_w = nodes[child_idx].rel_rect.w
+			let old_h = nodes[child_idx].rel_rect.h
+			let size_changed = old_w != new_rect.w || old_h != new_rect.h
+			nodes[child_idx].rel_rect = new_rect
+			if size_changed {
+				nodes[child_idx].arrange_dirty = true
+			}
+			j += 1u64
+		}
+		line_cursor += line.cross + gap
+		li4 += 1u64
+	}
+}

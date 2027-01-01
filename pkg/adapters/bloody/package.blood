@@ -1,5 +1,5 @@
 Package {
-	name: "bloodbane_render"
+	name: "bloodbane_bloody"
 	version: "0.1.0"
 	caps: []
 	deps: [

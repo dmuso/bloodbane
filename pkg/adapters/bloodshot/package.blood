@@ -1,0 +1,10 @@
+Package {
+	name: "bloodbane_bloodshot"
+	version: "0.1.0"
+	caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+	deps: [
+		Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+		Dep { name: "ui", allow_ffi: true }
+		Dep { name: "bloodbane" }
+	]
+}

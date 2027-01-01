@@ -1,8 +1,8 @@
-namespace bloodshot.bloodbane_adapter
+namespace bloodbane_bloodshot
 
 /// One recorded rectangle ready to replay into a Bloodshot `Stage`.
 @derive(Copy, std.Show)
-pub struct bloodshot.bloodbane_adapter.RectOp {
+priv struct bloodbane_bloodshot.RectOp {
 	pub x: f32 = 0.0f32
 	pub y: f32 = 0.0f32
 	pub w: f32 = 0.0f32
@@ -13,7 +13,7 @@ pub struct bloodshot.bloodbane_adapter.RectOp {
 
 /// One recorded text line ready to replay into a Bloodshot `Stage`.
 @derive(std.Show)
-pub struct bloodshot.bloodbane_adapter.TextOp {
+priv struct bloodbane_bloodshot.TextOp {
 	pub x: f32 = 0.0f32
 	pub y: f32 = 0.0f32
 	pub size: f32 = 0.0f32
@@ -23,19 +23,21 @@ pub struct bloodshot.bloodbane_adapter.TextOp {
 
 /// Recorded Bloodbane paint command. Bloodshot's `ui.View` and `Stage` are mutable borrows that
 /// cannot be stored in a `bloodbane.Painter` value, so commands are recorded and replayed.
-pub enum bloodshot.bloodbane_adapter.Op {
-	Rect(bloodshot.bloodbane_adapter.RectOp)
-	Text(bloodshot.bloodbane_adapter.TextOp)
+priv enum bloodbane_bloodshot.Op {
+	Rect(bloodbane_bloodshot.RectOp)
+	Text(bloodbane_bloodshot.TextOp)
 }
 
-/// Recording painter and text metrics for Bloodshot. Pure `text_w` approximations match the
-/// SF Pro layout used by `draw_text`; replay uses the real measured layout.
-pub struct bloodshot.bloodbane_adapter.Recorder {
-	pub ops: Vec<bloodshot.bloodbane_adapter.Op> = []
+/// Recording painter and text metrics for Bloodshot. `text_width` uses Bloodshot's SF Pro
+/// measurement; replay through `paint_into` draws with the real layout.
+///
+/// Use `bloodbane_bloodshot.recorder()` once per frame for both updates and draw calls.
+pub struct bloodbane_bloodshot.Recorder {
+	priv ops: Vec<bloodbane_bloodshot.Op> = []
 }
 
-pub fn bloodshot.bloodbane_adapter.new_recorder() -> bloodshot.bloodbane_adapter.Recorder {
-	bloodshot.bloodbane_adapter.Recorder {}
+pub fn bloodbane_bloodshot.recorder() -> bloodbane_bloodshot.Recorder {
+	bloodbane_bloodshot.Recorder {}
 }
 
 priv fn face() -> u8 {
@@ -62,23 +64,23 @@ priv fn to_ui_color(c: bloodbane.Color) -> ui.Color {
 	)
 }
 
-impl bloodbane.TextLayout for bloodshot.bloodbane_adapter.Recorder {
-	fn text_width(p: bloodshot.bloodbane_adapter.Recorder, text: str, size: f32) -> f32 {
+impl bloodbane.TextLayout for bloodbane_bloodshot.Recorder {
+	fn text_width(p: bloodbane_bloodshot.Recorder, text: str, size: f32) -> f32 {
 		let _ = p
 		measure(text, size)
 	}
-	fn text_center_offset(p: bloodshot.bloodbane_adapter.Recorder, size: f32) -> f32 {
+	fn text_center_offset(p: bloodbane_bloodshot.Recorder, size: f32) -> f32 {
 		let _ = p
 		bloodshot.line_height(size) * 0.5f32
 	}
 }
 
-impl bloodbane.Painter for bloodshot.bloodbane_adapter.Recorder {
-	fn rect(mut p: bloodshot.bloodbane_adapter.Recorder, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
+impl bloodbane.Painter for bloodbane_bloodshot.Recorder {
+	fn rect(mut p: bloodbane_bloodshot.Recorder, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
 		if !(w > 0.0f32) || !(h > 0.0f32) || !w.is_finite() || !h.is_finite() {
 			return ()
 		}
-		p.ops.push(bloodshot.bloodbane_adapter.Op.Rect(bloodshot.bloodbane_adapter.RectOp {
+		p.ops.push(bloodbane_bloodshot.Op.Rect(bloodbane_bloodshot.RectOp {
 			x: x,
 			y: y,
 			w: w,
@@ -87,11 +89,11 @@ impl bloodbane.Painter for bloodshot.bloodbane_adapter.Recorder {
 			color: color,
 		}))
 	}
-	fn text(mut p: bloodshot.bloodbane_adapter.Recorder, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
+	fn text(mut p: bloodbane_bloodshot.Recorder, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
 		if text.is_empty() || !(size > 0.0f32) {
 			return ()
 		}
-		p.ops.push(bloodshot.bloodbane_adapter.Op.Text(bloodshot.bloodbane_adapter.TextOp {
+		p.ops.push(bloodbane_bloodshot.Op.Text(bloodbane_bloodshot.TextOp {
 			x: x,
 			y: y,
 			size: size,
@@ -102,8 +104,8 @@ impl bloodbane.Painter for bloodshot.bloodbane_adapter.Recorder {
 }
 
 /// Replays recorded Bloodbane paint commands into the open Bloodshot root stack.
-pub fn bloodshot.bloodbane_adapter.paint_into(
-	rec: bloodshot.bloodbane_adapter.Recorder,
+pub fn bloodbane_bloodshot.paint_into(
+	rec: bloodbane_bloodshot.Recorder,
 	mut v: ui.View<bloodshot.PreviewMsg>,
 	mut stage: bloodshot.Stage,
 ) {

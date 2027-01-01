@@ -1,0 +1,235 @@
+namespace bloodbane
+
+// Declarative view runtime state and builder methods. `Ui<M>` retains the
+// previous frame's node arena, reuses the scratch arena/messages/builder stacks
+// across frames and owns focus, caret blink and drag state.
+//
+// Public lifecycle:
+// - `bloodbane.Ui.new(theme, width, height)`
+// - `ui.resize(width, height)` marks the root for rearrange on the next advance
+// - `ui.advance(input, metrics, mut app, view, update)` runs one view pass
+// - `ui.paint(mut painter)` paints the retained tree read-only
+// - `ui.stats()` returns the last advance's counters
+//
+// Builder methods append nodes to the scratch arena and reconcile them against
+// the retained tree by identity path; interaction runs during the visit while
+// the message/closure arguments are live.
+
+/// Retained declarative UI runtime and node builder for message type `M`.
+///
+/// `M` is stored only in the reused message queue and in button/field method
+/// arguments; no closure or message is stored on nodes.
+pub struct bloodbane.Ui<M> {
+	priv theme: bloodbane.Theme = bloodbane.Theme {}
+	priv bounds: Rect = Rect {}
+	priv nodes: Vec<Node> = []
+	priv next: Vec<Node> = []
+	priv msgs: Vec<M> = []
+	priv frames: Vec<BuilderFrame> = []
+	priv old_match: Vec<u64> = []
+	priv match_cursor: Vec<u64> = []
+	priv match_gen: Vec<u64> = []
+	priv match_epoch: u64 = 1u64
+	priv stats: bloodbane.UiStats = bloodbane.UiStats {}
+	priv has_focus: bool = false
+	priv focus_id: u64 = 0u64
+	priv focus_visible: bool = false
+	priv cursor_visible: bool = true
+	priv cursor_elapsed: f32 = 0.0f32
+	priv drag_id: u64 = NODE_NONE
+	priv last_epoch: u64 = 0u64
+	priv layout_scratch: LayoutScratch = LayoutScratch {}
+	priv edit_scratch: FieldEditScratch = FieldEditScratch {}
+	priv input: bloodbane.UiInput = bloodbane.UiInput {}
+	priv hover_id: u64 = NODE_NONE
+	priv press_target: u64 = NODE_NONE
+	priv release_target: u64 = NODE_NONE
+	priv frame_blink_reset: bool = false
+}
+
+/// Creates a UI with the given theme and logical root bounds.
+pub fn bloodbane.Ui.new<M>(theme: bloodbane.Theme, width: f32, height: f32) -> bloodbane.Ui<M> {
+	bloodbane.Ui<M> {
+		theme: theme.clone(),
+		bounds: rect_new(0.0f32, 0.0f32, nonneg(width), nonneg(height)),
+	}
+}
+
+/// Resizes the logical root bounds. Marks the root for arrange on the next
+/// `advance`; a zero-change call is a no-op.
+pub fn bloodbane.Ui.resize<M>(mut ui: bloodbane.Ui<M>, width: f32, height: f32) {
+	let w = nonneg(width)
+	let h = nonneg(height)
+	if w != ui.bounds.w || h != ui.bounds.h {
+		ui.bounds = rect_new(0.0f32, 0.0f32, w, h)
+		if ui.nodes.len() > 0u64 {
+			ui.nodes[0u64].arrange_dirty = true
+		}
+	}
+}
+
+/// Paints the retained tree built by the last `advance` using `painter`.
+pub fn bloodbane.Ui.paint<P: bloodbane.Painter + bloodbane.TextLayout, M: std.Storable>(
+	ui: bloodbane.Ui<M>,
+	mut painter: P,
+) {
+	paint_nodes(
+		ui.nodes,
+		ui.theme,
+		ui.has_focus,
+		ui.focus_id,
+		ui.focus_visible,
+		ui.cursor_visible,
+		mut painter,
+	)
+}
+
+/// Returns the counters recorded by the last `advance`.
+pub fn bloodbane.Ui.stats<M>(ui: bloodbane.Ui<M>) -> bloodbane.UiStats {
+	ui.stats
+}
+
+/// Declares a vertically flowing container and runs `body` with `ui` scoped to it.
+pub fn bloodbane.Ui.column<M>(
+	mut ui: bloodbane.Ui<M>,
+	opts: bloodbane.ColumnOpts = bloodbane.ColumnOpts {},
+	body: |mut bloodbane.Ui<M>| -> (),
+) {
+	let node = node_column(opts)
+	let idx = runtime_append_node(mut ui, move node)
+	runtime_push_frame(mut ui, idx)
+	body(mut ui)
+	runtime_pop_frame_container(mut ui, idx)
+}
+
+/// Declares a horizontally flowing container and runs `body` with `ui` scoped to it.
+pub fn bloodbane.Ui.row<M>(
+	mut ui: bloodbane.Ui<M>,
+	opts: bloodbane.RowOpts = bloodbane.RowOpts {},
+	body: |mut bloodbane.Ui<M>| -> (),
+) {
+	let node = node_row(opts)
+	let idx = runtime_append_node(mut ui, move node)
+	runtime_push_frame(mut ui, idx)
+	body(mut ui)
+	runtime_pop_frame_container(mut ui, idx)
+}
+
+/// Declares a painted panel container and runs `body` with `ui` scoped to it.
+pub fn bloodbane.Ui.panel<M>(
+	mut ui: bloodbane.Ui<M>,
+	opts: bloodbane.PanelOpts = bloodbane.PanelOpts {},
+	body: |mut bloodbane.Ui<M>| -> (),
+) {
+	let node = node_panel(opts, ui.theme)
+	let idx = runtime_append_node(mut ui, move node)
+	runtime_push_frame(mut ui, idx)
+	body(mut ui)
+	runtime_pop_frame_container(mut ui, idx)
+}
+
+/// Declares a single-line text label.
+pub fn bloodbane.Ui.label<M>(
+	mut ui: bloodbane.Ui<M>,
+	text: str,
+	opts: bloodbane.LabelOpts = bloodbane.LabelOpts {},
+) {
+	let node = node_label(text, opts, ui.theme)
+	let _idx = runtime_append_node(mut ui, move node)
+}
+
+/// Declares a button that pushes `on_click` when activated.
+pub fn bloodbane.Ui.button<M: std.Storable>(
+	mut ui: bloodbane.Ui<M>,
+	label: str,
+	move on_click: M,
+	opts: bloodbane.ButtonOpts = bloodbane.ButtonOpts {},
+) {
+	let node = node_button(label, opts, ui.theme)
+	let idx = runtime_append_node(mut ui, move node)
+	let clicked = runtime_button_visit(mut ui, idx)
+	if clicked {
+		ui.msgs.push(move on_click)
+		ui.stats.messages += 1u64
+	}
+}
+
+/// Declares an on/off toggle button (`on` selects the active fill) that pushes
+/// `on_click` when activated.
+pub fn bloodbane.Ui.toggle<M: std.Storable>(
+	mut ui: bloodbane.Ui<M>,
+	label: str,
+	on: bool,
+	move on_click: M,
+	opts: bloodbane.ButtonOpts = bloodbane.ButtonOpts {},
+) {
+	let node = node_toggle(label, on, opts, ui.theme)
+	let idx = runtime_append_node(mut ui, move node)
+	let clicked = runtime_button_visit(mut ui, idx)
+	if clicked {
+		ui.msgs.push(move on_click)
+		ui.stats.messages += 1u64
+	}
+}
+
+/// Declares a single-line text field using default options.
+pub fn bloodbane.Ui.field<M: std.Storable>(
+	mut ui: bloodbane.Ui<M>,
+	placeholder: str,
+	value: str,
+	on_event: |move bloodbane.FieldEvent| -> M,
+) {
+	ui.field_with(placeholder, value, bloodbane.FieldOpts {}, on_event)
+}
+
+/// Declares a single-line text field with explicit options.
+///
+/// `on_event` may be invoked twice during a visit: once for a pending state
+/// report from the previous post-view interaction, then once after text edits.
+pub fn bloodbane.Ui.field_with<M: std.Storable>(
+	mut ui: bloodbane.Ui<M>,
+	placeholder: str,
+	value: str,
+	opts: bloodbane.FieldOpts,
+	on_event: |move bloodbane.FieldEvent| -> M,
+) {
+	let node = node_field(placeholder, value, opts, ui.theme)
+	let idx = runtime_append_node(mut ui, move node)
+	runtime_field_visit(mut ui, idx, on_event)
+}
+
+/// Declares a progress bar with clamped fill.
+pub fn bloodbane.Ui.progress_bar<M>(
+	mut ui: bloodbane.Ui<M>,
+	value: f32,
+	opts: bloodbane.ProgressOpts = bloodbane.ProgressOpts {},
+) {
+	let node = node_progress(value, opts, ui.theme)
+	let _idx = runtime_append_node(mut ui, move node)
+}
+
+/// Opens an identity scope keyed by `id` for its children without emitting a
+/// layout node. Consumes one identity ordinal in the parent; the tag's children
+/// remain layout children of the current container. Duplicate tag ids are
+/// deterministic and match the first unmatched old sibling path.
+pub fn bloodbane.Ui.tag<M>(
+	mut ui: bloodbane.Ui<M>,
+	id: u64,
+	body: |mut bloodbane.Ui<M>| -> (),
+) {
+	runtime_tag_begin(mut ui, id)
+	body(mut ui)
+	runtime_tag_end(mut ui)
+}
+
+/// Opens an identity scope keyed by a string hashed with FNV-1a for its
+/// children. See `Ui.tag` for identity and duplicate-tag semantics.
+pub fn bloodbane.Ui.tag_str<M>(
+	mut ui: bloodbane.Ui<M>,
+	key: str,
+	body: |mut bloodbane.Ui<M>| -> (),
+) {
+	runtime_tag_begin(mut ui, node_tag_hash_str(key))
+	body(mut ui)
+	runtime_tag_end(mut ui)
+}

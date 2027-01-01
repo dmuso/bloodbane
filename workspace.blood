@@ -1,4 +1,4 @@
 Workspace {
-	members: [".", "demos/shared", "demos/bloody/adapter", "demos/bloody/runner", "vendor/bloody/pkg/*"]
+	members: [".", "pkg/adapters/bloody", "demos/shared", "demos/bloody/runner", "vendor/bloody/pkg/*"]
 	toolchain: "0.0.29"
 }

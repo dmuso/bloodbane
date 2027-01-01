@@ -9,7 +9,7 @@ Package {
 		Dep { name: "assets" }
 		Dep { name: "gpu_native", allow_ffi: true }
 		Dep { name: "bloodbane" }
-		Dep { name: "bloodbane_render" }
+		Dep { name: "bloodbane_bloody" }
 		Dep { name: "bloodbane_demo" }
 	]
 	ffi: Ffi {

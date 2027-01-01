@@ -1,0 +1,775 @@
+namespace bloodbane
+
+// Internal retained node arena, identity mixing, style resolution and node constructors.
+
+/// Sentinel index meaning "no node".
+priv const NODE_NONE: u64 = 0xFFFFFFFFFFFFFFFFu64
+
+/// Constant identity path of the implicit root node.
+priv const NODE_ROOT_PATH: u64 = 0x9E3779B97F4A7C15u64
+
+/// Internal main-axis direction of a layout container.
+@derive(Copy, std.Eq, std.Show)
+priv enum FlowDirection {
+	Row
+	Column
+}
+
+/// Sanitized layout properties for one node. Sizes are border-box; `padding` is
+/// the container's inner inset and `margin` is the node's outer inset.
+@derive(std.Show)
+priv struct FlexStyle {
+	pub direction: FlowDirection = FlowDirection.Row
+	pub wrap: bloodbane.Wrap = bloodbane.Wrap.NoWrap
+	pub justify: bloodbane.Justify = bloodbane.Justify.Start
+	pub align: bloodbane.Align = bloodbane.Align.Stretch
+	pub align_content: bloodbane.Align = bloodbane.Align.Stretch
+	pub gap: f32 = 0.0f32
+	pub padding: bloodbane.Insets = bloodbane.Insets {}
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Explicit field-by-field copy of a `FlexStyle`; keeps internal snapshots
+/// cheap without deriving `Copy` on a large struct.
+priv fn flex_style_copy(style: FlexStyle) -> FlexStyle {
+	FlexStyle {
+		direction: style.direction,
+		wrap: style.wrap,
+		justify: style.justify,
+		align: style.align,
+		align_content: style.align_content,
+		gap: style.gap,
+		padding: style.padding,
+		margin: style.margin,
+		width: style.width,
+		height: style.height,
+		min_width: style.min_width,
+		max_width: style.max_width,
+		min_height: style.min_height,
+		max_height: style.max_height,
+		grow: style.grow,
+		shrink: style.shrink,
+		basis: style.basis,
+		align_self: style.align_self,
+	}
+}
+
+/// Retained interaction state of one node, copied across matching builds.
+@derive(std.Show)
+priv struct NodeState {
+	pub hovered: bool = false
+	pub pressed: bool = false
+	pub hover: bloodbane.Anim = bloodbane.Anim {}
+	pub press: bloodbane.Anim = bloodbane.Anim {}
+	pub caret: u64 = 0u64
+	pub anchor: u64 = 0u64
+	pub dragging: bool = false
+}
+
+/// Explicit field-by-field copy of a `NodeState`; keeps interaction snapshots
+/// cheap without deriving `Copy` on a large struct.
+priv fn node_state_copy(state: NodeState) -> NodeState {
+	NodeState {
+		hovered: state.hovered,
+		pressed: state.pressed,
+		hover: state.hover,
+		press: state.press,
+		caret: state.caret,
+		anchor: state.anchor,
+		dragging: state.dragging,
+	}
+}
+
+/// Payload and resolved paint/layout parameters for one node.
+///
+/// Theme defaults are resolved when the node is built: `Panel` uses `theme.panel`
+/// and `theme.radius`, `Label` uses `theme.font_size`/`theme.text`, `Button` and
+/// `Toggle` use `theme.font_size`/`theme.radius`/`theme.field_pad_x`, `Field`
+/// uses `theme.font_size`/`theme.radius`/`theme.field_pad_x`, and `Progress` uses
+/// the theme's progress tokens and radius.
+@derive(std.Show)
+priv enum NodeKind {
+	Root
+	Column
+	Row
+	Panel {
+		pub color: bloodbane.Color = bloodbane.Color {}
+		pub radius: f32 = 0.0f32
+	}
+	Label {
+		pub text: str = ""
+		pub size: f32 = 0.0f32
+		pub color: bloodbane.Color = bloodbane.Color {}
+		pub align: bloodbane.TextAlign = bloodbane.TextAlign.Start
+	}
+	Button {
+		pub label: str = ""
+		pub kind: bloodbane.ButtonKind = bloodbane.ButtonKind.Secondary
+		pub font_size: f32 = 0.0f32
+		pub radius: f32 = 0.0f32
+		pub pad_x: f32 = 0.0f32
+		pub enabled: bool = true
+		pub active: bool = false
+	}
+	Toggle {
+		pub label: str = ""
+		pub kind: bloodbane.ButtonKind = bloodbane.ButtonKind.Secondary
+		pub font_size: f32 = 0.0f32
+		pub radius: f32 = 0.0f32
+		pub pad_x: f32 = 0.0f32
+		pub enabled: bool = true
+		pub active: bool = false
+	}
+	Field {
+		pub value: str = ""
+		pub placeholder: str = ""
+		pub font_size: f32 = 0.0f32
+		pub radius: f32 = 0.0f32
+		pub pad_x: f32 = 0.0f32
+		pub max_len: u64 = 0u64
+		pub enabled: bool = true
+	}
+	Progress {
+		pub value: f32 = 0.0f32
+		pub track: bloodbane.Color = bloodbane.Color {}
+		pub fill: bloodbane.Color = bloodbane.Color {}
+		pub radius: f32 = 0.0f32
+	}
+}
+
+/// One node in the retained view arena.
+///
+/// `rel_rect` is stored relative to the parent's border origin; absolute
+/// positions are accumulated during hit testing and painting. `measure_a`,
+/// `measure_b` and `measure_size` are the resolved metric inputs used by
+/// intrinsic measurement (empty/zero when the corresponding dimensions are
+/// fixed and intrinsic text is irrelevant).
+@derive(std.Show)
+priv struct Node {
+	pub kind: NodeKind = NodeKind.Root
+	pub style: FlexStyle = FlexStyle {}
+	pub path: u64 = 0u64
+	pub parent: u64 = NODE_NONE
+	pub first_child: u64 = NODE_NONE
+	pub last_child: u64 = NODE_NONE
+	pub next_sibling: u64 = NODE_NONE
+	pub child_count: u64 = 0u64
+	pub ordinal: u64 = 0u64
+	pub state: NodeState = NodeState {}
+	pub reported_focused: bool = false
+	pub reported_caret: u64 = 0u64
+	pub reported_anchor: u64 = 0u64
+	pub reported_dragging: bool = false
+	pub report_due: bool = false
+	pub rel_rect: Rect = Rect {}
+	pub intrinsic_w: f32 = 0.0f32
+	pub intrinsic_h: f32 = 0.0f32
+	pub measure_a: str = ""
+	pub measure_b: str = ""
+	pub measure_size: f32 = 0.0f32
+	pub self_dirty: bool = true
+	pub measure_dirty: bool = false
+	pub arrange_dirty: bool = true
+	pub has_dirty_subtree: bool = false
+}
+
+/// One open builder scope: the layout parent node index, the next identity
+/// ordinal in that scope and the identity path seed for that scope.
+@derive(Copy, std.Show)
+priv struct BuilderFrame {
+	pub node: u64 = 0u64
+	pub ordinal: u64 = 0u64
+	pub path: u64 = 0u64
+}
+
+/// Starting builder scope for the implicit root node at arena index 0.
+priv fn builder_root_frame() -> BuilderFrame {
+	BuilderFrame { node: 0u64, ordinal: 0u64, path: NODE_ROOT_PATH }
+}
+
+@overflow(wrap)
+priv fn node_mix(value: u64) -> u64 {
+	let x = value
+	x = x ^ (x >> 30u64)
+	x = x * 0xBF58476D1CE4E5B9u64
+	x = x ^ (x >> 27u64)
+	x = x * 0x94D049BB133111EBu64
+	x ^ (x >> 31u64)
+}
+
+/// Constant identity path seed of the implicit root node.
+priv fn node_path_root() -> u64 {
+	NODE_ROOT_PATH
+}
+
+/// Identity path for an ordinary child at identity ordinal `ordinal`.
+@overflow(wrap)
+priv fn node_path_child(parent_path: u64, ordinal: u64) -> u64 {
+	let mixed = parent_path ^ (ordinal * 0x9E3779B97F4A7C15u64) ^ 0x6A09E667F3BCC909u64
+	node_mix(mixed)
+}
+
+/// Identity path for a tag scope. Tag paths depend on the parent path and tag
+/// value, not on the tag's positional ordinal, so state survives reordering.
+priv fn node_path_tag(parent_path: u64, tag_hash: u64) -> u64 {
+	let mixed = parent_path ^ tag_hash ^ 0xBB67AE8584CAA73Bu64
+	node_mix(mixed)
+}
+
+/// FNV-1a 64-bit hash of a string tag key.
+@overflow(wrap)
+priv fn node_tag_hash_str(key: str) -> u64 {
+	let h = 0xCBF29CE484222325u64
+	for ch in key.chars() {
+		h = h ^ ch.to_u64()
+		h = h * 0x100000001B3u64
+	}
+	h
+}
+
+priv fn node_nonneg(v: f32) -> f32 {
+	if v.is_finite() && v > 0.0f32 { v } else { 0.0f32 }
+}
+
+priv fn node_dim_auto(dim: bloodbane.Dimension) -> bool {
+	match dim {
+		bloodbane.Dimension.Auto => true,
+		_ => false,
+	}
+}
+
+priv fn node_auto_dims(style: FlexStyle) -> bool {
+	node_dim_auto(style.width) || node_dim_auto(style.height)
+}
+
+priv fn node_font_size(requested: f32, theme: bloodbane.Theme) -> f32 {
+	if requested.is_finite() && requested > 0.0f32 {
+		requested
+	} else if theme.font_size.is_finite() && theme.font_size > 0.0f32 {
+		theme.font_size
+	} else {
+		0.0f32
+	}
+}
+
+priv fn node_radius(requested: Option<f32>, theme: bloodbane.Theme) -> f32 {
+	match requested {
+		.Some(v) => node_nonneg(v),
+		.None => node_nonneg(theme.radius),
+	}
+}
+
+priv fn node_leaf_style(
+	width: bloodbane.Dimension,
+	height: bloodbane.Dimension,
+	basis: bloodbane.Dimension,
+	grow: f32,
+	shrink: f32,
+	margin: bloodbane.Insets,
+	min_width: Option<f32>,
+	max_width: Option<f32>,
+	min_height: Option<f32>,
+	max_height: Option<f32>,
+	align_self: Option<bloodbane.Align>,
+) -> FlexStyle {
+	sanitize_style(FlexStyle {
+		direction: FlowDirection.Column,
+		width: width,
+		height: height,
+		basis: basis,
+		grow: grow,
+		shrink: shrink,
+		margin: margin,
+		min_width: min_width,
+		max_width: max_width,
+		min_height: min_height,
+		max_height: max_height,
+		align_self: align_self,
+	})
+}
+
+priv fn node_container_style(
+	direction: FlowDirection,
+	gap: f32,
+	padding: bloodbane.Insets,
+	width: bloodbane.Dimension,
+	height: bloodbane.Dimension,
+	basis: bloodbane.Dimension,
+	grow: f32,
+	shrink: f32,
+	margin: bloodbane.Insets,
+	justify: bloodbane.Justify,
+	align: bloodbane.Align,
+	align_content: bloodbane.Align,
+	wrap: bloodbane.Wrap,
+	min_width: Option<f32>,
+	max_width: Option<f32>,
+	min_height: Option<f32>,
+	max_height: Option<f32>,
+	align_self: Option<bloodbane.Align>,
+) -> FlexStyle {
+	sanitize_style(FlexStyle {
+		direction: direction,
+		gap: gap,
+		padding: padding,
+		width: width,
+		height: height,
+		basis: basis,
+		grow: grow,
+		shrink: shrink,
+		margin: margin,
+		justify: justify,
+		align: align,
+		align_content: align_content,
+		wrap: wrap,
+		min_width: min_width,
+		max_width: max_width,
+		min_height: min_height,
+		max_height: max_height,
+		align_self: align_self,
+	})
+}
+
+/// Implicit root node at arena index 0. Root is a column container using
+/// `bounds` as its border box; runtime links children to it.
+priv fn node_root() -> Node {
+	Node {
+		kind: NodeKind.Root,
+		style: sanitize_style(FlexStyle { direction: FlowDirection.Column }),
+		path: NODE_ROOT_PATH,
+		..Node {}
+	}
+}
+
+/// Column container node from public options.
+priv fn node_column(opts: bloodbane.ColumnOpts) -> Node {
+	let style = node_container_style(
+		FlowDirection.Column,
+		opts.gap,
+		opts.padding,
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.justify,
+		opts.align,
+		opts.align_content,
+		opts.wrap,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	Node { kind: NodeKind.Column, style: style, ..Node {} }
+}
+
+/// Row container node from public options.
+priv fn node_row(opts: bloodbane.RowOpts) -> Node {
+	let style = node_container_style(
+		FlowDirection.Row,
+		opts.gap,
+		opts.padding,
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.justify,
+		opts.align,
+		opts.align_content,
+		opts.wrap,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	Node { kind: NodeKind.Row, style: style, ..Node {} }
+}
+
+/// Painted column container node with theme-resolved panel colour and radius.
+priv fn node_panel(opts: bloodbane.PanelOpts, theme: bloodbane.Theme) -> Node {
+	let style = node_container_style(
+		FlowDirection.Column,
+		opts.gap,
+		opts.padding,
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.justify,
+		opts.align,
+		opts.align_content,
+		opts.wrap,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	let color = match opts.color {
+		.Some(c) => c,
+		.None => theme.panel,
+	}
+	let radius = node_radius(opts.radius, theme)
+	let kind = NodeKind.Panel { color: color, radius: radius }
+	Node { kind: kind, style: style, ..Node {} }
+}
+
+/// Label node with theme-resolved font size and colour.
+priv fn node_label(text: str, opts: bloodbane.LabelOpts, theme: bloodbane.Theme) -> Node {
+	let size = node_font_size(opts.size, theme)
+	let color = match opts.color {
+		.Some(c) => c,
+		.None => theme.text,
+	}
+	let style = node_leaf_style(
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	let auto = node_auto_dims(style)
+	let measure_a = if auto { text.clone() } else { "" }
+	let measure_size = if auto { size } else { 0.0f32 }
+	let kind = NodeKind.Label {
+		text: text.clone(),
+		size: size,
+		color: color,
+		align: opts.align,
+	}
+	Node { kind: kind, style: style, measure_a: measure_a, measure_size: measure_size, ..Node {} }
+}
+
+/// Button node with theme-resolved font size, radius and horizontal padding.
+priv fn node_button(label: str, opts: bloodbane.ButtonOpts, theme: bloodbane.Theme) -> Node {
+	let font_size = node_font_size(opts.font_size, theme)
+	let radius = node_radius(opts.radius, theme)
+	let pad_x = node_nonneg(theme.field_pad_x)
+	let style = node_leaf_style(
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	let auto = node_auto_dims(style)
+	let measure_a = if auto { label.clone() } else { "" }
+	let measure_size = if auto { font_size } else { 0.0f32 }
+	let kind = NodeKind.Button {
+		label: label.clone(),
+		kind: opts.kind,
+		font_size: font_size,
+		radius: radius,
+		pad_x: pad_x,
+		enabled: opts.enabled,
+		active: false,
+	}
+	Node { kind: kind, style: style, measure_a: measure_a, measure_size: measure_size, ..Node {} }
+}
+
+/// Toggle node: a button whose active fill follows `active`.
+priv fn node_toggle(
+	label: str,
+	active: bool,
+	opts: bloodbane.ButtonOpts,
+	theme: bloodbane.Theme,
+) -> Node {
+	let font_size = node_font_size(opts.font_size, theme)
+	let radius = node_radius(opts.radius, theme)
+	let pad_x = node_nonneg(theme.field_pad_x)
+	let style = node_leaf_style(
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	let auto = node_auto_dims(style)
+	let measure_a = if auto { label.clone() } else { "" }
+	let measure_size = if auto { font_size } else { 0.0f32 }
+	let kind = NodeKind.Toggle {
+		label: label.clone(),
+		kind: opts.kind,
+		font_size: font_size,
+		radius: radius,
+		pad_x: pad_x,
+		enabled: opts.enabled,
+		active: active,
+	}
+	Node { kind: kind, style: style, measure_a: measure_a, measure_size: measure_size, ..Node {} }
+}
+
+/// Single-line field node with theme-resolved font size, radius and padding.
+priv fn node_field(
+	placeholder: str,
+	value: str,
+	opts: bloodbane.FieldOpts,
+	theme: bloodbane.Theme,
+) -> Node {
+	let font_size = node_font_size(opts.font_size, theme)
+	let radius = node_radius(opts.radius, theme)
+	let pad_x = node_nonneg(theme.field_pad_x)
+	let style = node_leaf_style(
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	let auto = node_auto_dims(style)
+	let measure_a = if auto { value.clone() } else { "" }
+	let measure_b = if auto { placeholder.clone() } else { "" }
+	let measure_size = if auto { font_size } else { 0.0f32 }
+	let kind = NodeKind.Field {
+		value: value.clone(),
+		placeholder: placeholder.clone(),
+		font_size: font_size,
+		radius: radius,
+		pad_x: pad_x,
+		max_len: opts.max_len,
+		enabled: opts.enabled,
+	}
+	Node { kind: kind, style: style, measure_a: measure_a, measure_b: measure_b, measure_size: measure_size, ..Node {} }
+}
+
+/// Progress-bar node with theme-resolved track/fill colours and radius.
+priv fn node_progress(value: f32, opts: bloodbane.ProgressOpts, theme: bloodbane.Theme) -> Node {
+	let track = match opts.track {
+		.Some(c) => c,
+		.None => theme.progress_track,
+	}
+	let fill = match opts.fill {
+		.Some(c) => c,
+		.None => theme.progress_fill,
+	}
+	let radius = node_radius(opts.radius, theme)
+	let style = node_leaf_style(
+		opts.width,
+		opts.height,
+		opts.basis,
+		opts.grow,
+		opts.shrink,
+		opts.margin,
+		opts.min_width,
+		opts.max_width,
+		opts.min_height,
+		opts.max_height,
+		opts.align_self,
+	)
+	let kind = NodeKind.Progress {
+		value: value,
+		track: track,
+		fill: fill,
+		radius: radius,
+	}
+	Node { kind: kind, style: style, ..Node {} }
+}
+
+priv fn node_is_container_kind(kind: NodeKind) -> bool {
+	match kind {
+		NodeKind.Root | NodeKind.Column | NodeKind.Row | NodeKind.Panel { .. } => true,
+		_ => false,
+	}
+}
+
+priv fn node_is_button_kind(kind: NodeKind) -> bool {
+	match kind {
+		NodeKind.Button { .. } | NodeKind.Toggle { .. } => true,
+		_ => false,
+	}
+}
+
+priv fn node_is_field_kind(kind: NodeKind) -> bool {
+	match kind {
+		NodeKind.Field { .. } => true,
+		_ => false,
+	}
+}
+
+priv fn node_is_interactive_kind(kind: NodeKind) -> bool {
+	node_is_button_kind(kind) || node_is_field_kind(kind)
+}
+
+/// Intrinsic-measure class: nodes in the same class share the same intrinsic
+/// formula; changing class invalidates measurement even when text/size match.
+priv fn node_measure_class(kind: NodeKind) -> u64 {
+	match kind {
+		NodeKind.Root | NodeKind.Column | NodeKind.Row | NodeKind.Panel { .. } => 0u64,
+		NodeKind.Label { .. } => 1u64,
+		NodeKind.Button { .. } | NodeKind.Toggle { .. } => 2u64,
+		NodeKind.Field { .. } => 3u64,
+		NodeKind.Progress { .. } => 4u64,
+	}
+}
+
+priv fn node_pad_x(kind: NodeKind) -> f32 {
+	match kind {
+		NodeKind.Button { pad_x, .. } => pad_x,
+		NodeKind.Toggle { pad_x, .. } => pad_x,
+		NodeKind.Field { pad_x, .. } => pad_x,
+		_ => 0.0f32,
+	}
+}
+
+priv fn node_dimension_eq(a: bloodbane.Dimension, b: bloodbane.Dimension) -> bool {
+	match a {
+		bloodbane.Dimension.Auto => match b {
+			bloodbane.Dimension.Auto => true,
+			_ => false,
+		},
+		bloodbane.Dimension.Fixed(av) => match b {
+			bloodbane.Dimension.Fixed(bv) => av == bv,
+			_ => false,
+		},
+		bloodbane.Dimension.Percent(av) => match b {
+			bloodbane.Dimension.Percent(bv) => av == bv,
+			_ => false,
+		},
+	}
+}
+
+priv fn node_opt_f32_eq(a: Option<f32>, b: Option<f32>) -> bool {
+	match a {
+		.Some(av) => match b {
+			.Some(bv) => av == bv,
+			.None => false,
+		},
+		.None => match b {
+			.None => true,
+			.Some(_) => false,
+		},
+	}
+}
+
+priv fn node_opt_align_eq(a: Option<bloodbane.Align>, b: Option<bloodbane.Align>) -> bool {
+	match a {
+		.Some(av) => match b {
+			.Some(bv) => av == bv,
+			.None => false,
+		},
+		.None => match b {
+			.None => true,
+			.Some(_) => false,
+		},
+	}
+}
+
+priv fn flex_style_eq(a: FlexStyle, b: FlexStyle) -> bool {
+	a.direction == b.direction
+		&& a.wrap == b.wrap
+		&& a.justify == b.justify
+		&& a.align == b.align
+		&& a.align_content == b.align_content
+		&& a.gap == b.gap
+		&& a.padding == b.padding
+		&& a.margin == b.margin
+		&& node_dimension_eq(a.width, b.width)
+		&& node_dimension_eq(a.height, b.height)
+		&& node_dimension_eq(a.basis, b.basis)
+		&& node_opt_f32_eq(a.min_width, b.min_width)
+		&& node_opt_f32_eq(a.max_width, b.max_width)
+		&& node_opt_f32_eq(a.min_height, b.min_height)
+		&& node_opt_f32_eq(a.max_height, b.max_height)
+		&& a.grow == b.grow
+		&& a.shrink == b.shrink
+		&& node_opt_align_eq(a.align_self, b.align_self)
+}
+
+/// Appends `child_idx` as the last layout child of `parent_idx`, updating
+/// arena links, `ordinal` (the 0-based layout child index) and `child_count`.
+priv fn node_link_child(mut nodes: Vec<Node>, parent_idx: u64, child_idx: u64) {
+	let ordinal = nodes[parent_idx].child_count
+	let first = nodes[parent_idx].first_child
+	nodes[child_idx].parent = parent_idx
+	nodes[child_idx].ordinal = ordinal
+	nodes[child_idx].next_sibling = NODE_NONE
+	if first == NODE_NONE {
+		nodes[parent_idx].first_child = child_idx
+	} else {
+		let last = nodes[parent_idx].last_child
+		nodes[last].next_sibling = child_idx
+	}
+	nodes[parent_idx].last_child = child_idx
+	nodes[parent_idx].child_count = ordinal + 1u64
+}
+
+/// Copies retained interaction state and layout cache from a matched old node
+/// and computes `self_dirty` from layout-input differences (sanitized style,
+/// measure text/size, intrinsic class/padding and layout ordinal).
+///
+/// Call after the node's identity/ordinal have been assigned. Call
+/// `node_retain_children` once the node's children have been linked.
+priv fn node_retain_from(mut node: Node, old: Node) {
+	let style_changed = !flex_style_eq(node.style, old.style)
+	let measure_changed = node.measure_a != old.measure_a
+		|| node.measure_b != old.measure_b
+		|| node.measure_size != old.measure_size
+		|| node_pad_x(node.kind) != node_pad_x(old.kind)
+		|| node_measure_class(node.kind) != node_measure_class(old.kind)
+	let ordinal_changed = node.ordinal != old.ordinal
+	let dirty = style_changed || measure_changed || ordinal_changed
+	node.rel_rect = old.rel_rect
+	node.intrinsic_w = old.intrinsic_w
+	node.intrinsic_h = old.intrinsic_h
+	node.state = node_state_copy(old.state)
+	node.reported_focused = old.reported_focused
+	node.reported_caret = old.reported_caret
+	node.reported_anchor = old.reported_anchor
+	node.reported_dragging = old.reported_dragging
+	node.report_due = old.report_due
+	node.self_dirty = dirty
+	node.measure_dirty = false
+	node.arrange_dirty = dirty
+	node.has_dirty_subtree = false
+}
+
+/// Marks a matched node dirty when its layout child count changed; per-child
+/// reorder is covered by `node_retain_from` ordinal comparison.
+priv fn node_retain_children(mut node: Node, old: Node) {
+	if node.child_count != old.child_count {
+		node.self_dirty = true
+		node.arrange_dirty = true
+	}
+}

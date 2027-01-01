@@ -1,0 +1,1019 @@
+namespace bloodbane
+
+// Runtime frame order for `Ui.advance`: pre-view hit testing over the retained
+// previous tree, reconciliation while the view builds the next tree, interaction
+// during the visit, metric-dependent post-view focus/drag/blink work, layout,
+// arena swap and FIFO message delivery.
+
+/// Hover animation duration in seconds.
+priv const UI_HOVER_SECONDS: f32 = 0.10f32
+/// Press animation duration in seconds.
+priv const UI_PRESS_SECONDS: f32 = 0.06f32
+/// Caret blink half period in seconds (visible then hidden).
+priv const UI_CURSOR_BLINK_HALF_SECONDS: f32 = 0.53f32
+
+/// Absolute position and size of a located node (used for caret hit geometry).
+@derive(Copy, std.Show)
+priv struct UiNodePos {
+	pub idx: u64 = NODE_NONE
+	pub x: f32 = 0.0f32
+	pub y: f32 = 0.0f32
+	pub w: f32 = 0.0f32
+	pub h: f32 = 0.0f32
+}
+
+priv fn runtime_store_input<M>(mut ui: bloodbane.Ui<M>, input: bloodbane.UiInput) {
+	ui.input.pointer_x = input.pointer_x
+	ui.input.pointer_y = input.pointer_y
+	ui.input.pointer_down = input.pointer_down
+	ui.input.pointer_pressed = input.pointer_pressed
+	ui.input.pointer_released = input.pointer_released
+	ui.input.dt = input.dt
+	ui.input.typed = if input.typed.is_empty() { "" } else { input.typed.clone() }
+	ui.input.backspace = input.backspace
+	ui.input.enter = input.enter
+	ui.input.space = input.space
+	ui.input.tab = input.tab
+	ui.input.backtab = input.backtab
+	ui.input.escape = input.escape
+	ui.input.metrics_epoch = input.metrics_epoch
+}
+
+priv fn runtime_begin_tree<M>(mut ui: bloodbane.Ui<M>) {
+	ui.next.clear()
+	ui.frames.clear()
+	ui.old_match.clear()
+	ui.match_cursor.clear()
+	ui.match_epoch += 1u64
+	while ui.match_gen.len() < ui.nodes.len() {
+		ui.match_gen.push(0u64)
+	}
+}
+
+/// Finds the first old child of the matched old parent with identity `path` that
+/// has not been matched this frame. Prefers the sibling cursor for ordinal-identical
+/// trees and falls back to a scan from the parent's first child, so duplicate
+/// paths match deterministically to the first unmatched old next sibling.
+priv fn runtime_match_child<M>(mut ui: bloodbane.Ui<M>, parent_new_idx: u64, path: u64) -> u64 {
+	let old_parent = ui.old_match[parent_new_idx]
+	if old_parent == NODE_NONE {
+		return NODE_NONE
+	}
+	let cursor = ui.match_cursor[parent_new_idx]
+	while cursor != NODE_NONE && ui.match_gen[cursor] == ui.match_epoch {
+		cursor = ui.nodes[cursor].next_sibling
+	}
+	ui.match_cursor[parent_new_idx] = cursor
+	if cursor != NODE_NONE && ui.nodes[cursor].path == path {
+		ui.match_gen[cursor] = ui.match_epoch
+		let next_cursor = ui.nodes[cursor].next_sibling
+		ui.match_cursor[parent_new_idx] = next_cursor
+		return cursor
+	}
+	// Fallback scans siblings from the first child so duplicate identity paths
+	// always bind to the first unmatched old sibling deterministically.
+	let child = ui.nodes[old_parent].first_child
+	while child != NODE_NONE {
+		if ui.match_gen[child] != ui.match_epoch && ui.nodes[child].path == path {
+			ui.match_gen[child] = ui.match_epoch
+			return child
+		}
+		child = ui.nodes[child].next_sibling
+	}
+	NODE_NONE
+}
+
+/// Appends `node` as the next child of the current builder frame, computes its
+/// identity path, links it, and reconciles it with the retained old tree.
+priv fn runtime_append_node<M>(mut ui: bloodbane.Ui<M>, move node: Node) -> u64 {
+	let fi = ui.frames.len() - 1u64
+	let parent_idx = ui.frames[fi].node
+	let ord = ui.frames[fi].ordinal
+	let parent_path = ui.frames[fi].path
+	let path = node_path_child(parent_path, ord)
+	ui.frames[fi].ordinal = ord + 1u64
+	node.path = path
+	let old_idx = runtime_match_child(mut ui, parent_idx, path)
+	let new_idx = ui.next.len()
+	ui.next.push(move node)
+	ui.old_match.push(old_idx)
+	let child_cursor = if old_idx != NODE_NONE { ui.nodes[old_idx].first_child } else { NODE_NONE }
+	ui.match_cursor.push(child_cursor)
+	node_link_child(mut ui.next, parent_idx, new_idx)
+	if old_idx != NODE_NONE {
+		node_retain_from(mut ui.next[new_idx], ui.nodes[old_idx])
+		ui.stats.nodes_reused += 1u64
+	} else {
+		ui.stats.nodes_created += 1u64
+	}
+	ui.stats.nodes += 1u64
+	new_idx
+}
+
+priv fn runtime_push_frame<M>(mut ui: bloodbane.Ui<M>, idx: u64) {
+	let path = ui.next[idx].path
+	ui.frames.push(BuilderFrame { node: idx, ordinal: 0u64, path: path })
+}
+
+priv fn runtime_pop_frame_container<M>(mut ui: bloodbane.Ui<M>, idx: u64) {
+	let _popped = ui.frames.pop() catch { NotFound {} => BuilderFrame {} }
+	let old_idx = ui.old_match[idx]
+	if old_idx != NODE_NONE {
+		node_retain_children(mut ui.next[idx], ui.nodes[old_idx])
+	}
+}
+
+priv fn runtime_tag_begin<M>(mut ui: bloodbane.Ui<M>, tag_hash: u64) {
+	let fi = ui.frames.len() - 1u64
+	let parent_node = ui.frames[fi].node
+	let parent_path = ui.frames[fi].path
+	let ord = ui.frames[fi].ordinal
+	ui.frames[fi].ordinal = ord + 1u64
+	let tag_path = node_path_tag(parent_path, tag_hash)
+	ui.frames.push(BuilderFrame { node: parent_node, ordinal: 0u64, path: tag_path })
+}
+
+priv fn runtime_tag_end<M>(mut ui: bloodbane.Ui<M>) {
+	let _popped = ui.frames.pop() catch { NotFound {} => BuilderFrame {} }
+}
+
+priv fn runtime_push_root<M>(mut ui: bloodbane.Ui<M>) {
+	let old_idx = if ui.nodes.len() > 0u64 { 0u64 } else { NODE_NONE }
+	ui.next.push(node_root())
+	ui.old_match.push(old_idx)
+	let cursor = if old_idx != NODE_NONE { ui.nodes[0u64].first_child } else { NODE_NONE }
+	ui.match_cursor.push(cursor)
+	if old_idx != NODE_NONE {
+		ui.match_gen[0u64] = ui.match_epoch
+		node_retain_from(mut ui.next[0u64], ui.nodes[0u64])
+		ui.stats.nodes_reused += 1u64
+	} else {
+		ui.next[0u64].rel_rect = rect_new(
+			0.0f32,
+			0.0f32,
+			nonneg(ui.bounds.w),
+			nonneg(ui.bounds.h),
+		)
+		ui.stats.nodes_created += 1u64
+	}
+	ui.stats.nodes += 1u64
+	ui.frames.push(builder_root_frame())
+}
+
+priv fn runtime_finish_root<M>(mut ui: bloodbane.Ui<M>) {
+	let old_root = ui.old_match[0u64]
+	if old_root != NODE_NONE {
+		node_retain_children(mut ui.next[0u64], ui.nodes[old_root])
+	}
+	ui.frames.clear()
+}
+
+/// Pre-view hit test over the retained previous tree. Visits nodes in pre-order
+/// accumulating parent-relative origins; each interactive node visited counts as
+/// one `hit_visits` and the last (topmost/deepest) containing node wins.
+priv fn runtime_hit_walk<M>(
+	mut ui: bloodbane.Ui<M>,
+	idx: u64,
+	ox: f32,
+	oy: f32,
+	px: f32,
+	py: f32,
+	hit_path: u64,
+) -> u64 {
+	if idx >= ui.nodes.len() {
+		return hit_path
+	}
+	let rel = ui.nodes[idx].rel_rect
+	let ax = ox + rel.x
+	let ay = oy + rel.y
+	let path = ui.nodes[idx].path
+	let interactive = match ui.nodes[idx].kind {
+		NodeKind.Button { .. } | NodeKind.Toggle { .. } | NodeKind.Field { .. } => true,
+		_ => false,
+	}
+	let hit = hit_path
+	if interactive {
+		ui.stats.hit_visits += 1u64
+		let rect = rect_new(ax, ay, rel.w, rel.h)
+		if rect_contains(rect, px, py) {
+			hit = path
+		}
+	}
+	let child = ui.nodes[idx].first_child
+	while child != NODE_NONE {
+		hit = runtime_hit_walk(mut ui, child, ax, ay, px, py, hit)
+		child = ui.nodes[child].next_sibling
+	}
+	hit
+}
+
+priv fn runtime_hit_test<M>(mut ui: bloodbane.Ui<M>) -> u64 {
+	if ui.nodes.len() == 0u64 {
+		return NODE_NONE
+	}
+	let px = ui.input.pointer_x
+	let py = ui.input.pointer_y
+	runtime_hit_walk(mut ui, 0u64, 0.0f32, 0.0f32, px, py, NODE_NONE)
+}
+
+/// Locates the first node with `path` in pre-order, returning its index and
+/// absolute rectangle (accumulating parent-relative origins).
+priv fn runtime_find_node(nodes: Vec<Node>, idx: u64, ox: f32, oy: f32, path: u64) -> UiNodePos {
+	if idx >= nodes.len() {
+		return UiNodePos {}
+	}
+	let rel = nodes[idx].rel_rect
+	let ax = ox + rel.x
+	let ay = oy + rel.y
+	let node_path = nodes[idx].path
+	if node_path == path {
+		return UiNodePos { idx: idx, x: ax, y: ay, w: rel.w, h: rel.h }
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		let found = runtime_find_node(nodes, child, ax, ay, path)
+		if found.idx != NODE_NONE {
+			return found
+		}
+		child = nodes[child].next_sibling
+	}
+	UiNodePos {}
+}
+
+/// Collapses a field's selection to its caret and clears dragging state.
+priv fn runtime_collapse_field_path(mut nodes: Vec<Node>, path: u64) {
+	let pos = runtime_find_node(nodes, 0u64, 0.0f32, 0.0f32, path)
+	if pos.idx == NODE_NONE {
+		return ()
+	}
+	let is_field = false
+	match nodes[pos.idx].kind {
+		NodeKind.Field { .. } => { is_field = true },
+		_ => {},
+	}
+	if is_field {
+		let caret = nodes[pos.idx].state.caret
+		nodes[pos.idx].state.anchor = caret
+		nodes[pos.idx].state.dragging = false
+	}
+}
+
+priv fn runtime_node_focusable(nodes: Vec<Node>, idx: u64) -> bool {
+	match nodes[idx].kind {
+		NodeKind.Button { enabled, .. } | NodeKind.Toggle { enabled, .. } => enabled,
+		NodeKind.Field { enabled, .. } => enabled,
+		_ => false,
+	}
+}
+
+priv fn runtime_focus_count(nodes: Vec<Node>, idx: u64) -> u64 {
+	let n = if runtime_node_focusable(nodes, idx) { 1u64 } else { 0u64 }
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		n += runtime_focus_count(nodes, child)
+		child = nodes[child].next_sibling
+	}
+	n
+}
+
+priv fn runtime_focus_index_walk(
+	nodes: Vec<Node>,
+	idx: u64,
+	focus_path: u64,
+	mut seen: u64,
+) -> u64 {
+	if runtime_node_focusable(nodes, idx) {
+		if nodes[idx].path == focus_path {
+			return seen
+		}
+		seen += 1u64
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		let found = runtime_focus_index_walk(nodes, child, focus_path, mut seen)
+		if found != NODE_NONE {
+			return found
+		}
+		child = nodes[child].next_sibling
+	}
+	NODE_NONE
+}
+
+priv fn runtime_focus_nth(
+	nodes: Vec<Node>,
+	idx: u64,
+	target: u64,
+	mut seen: u64,
+) -> u64 {
+	if runtime_node_focusable(nodes, idx) {
+		if seen == target {
+			return nodes[idx].path
+		}
+		seen += 1u64
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		let found = runtime_focus_nth(nodes, child, target, mut seen)
+		if found != NODE_NONE {
+			return found
+		}
+		child = nodes[child].next_sibling
+	}
+	NODE_NONE
+}
+
+priv fn runtime_clear_dragging_walk(
+	mut nodes: Vec<Node>,
+	idx: u64,
+	has_focus: bool,
+	focus_id: u64,
+) {
+	let is_field = false
+	let enabled = false
+	match nodes[idx].kind {
+		NodeKind.Field { enabled: en, .. } => {
+			is_field = true
+			enabled = en
+		},
+		_ => {},
+	}
+	if is_field {
+		let focused = has_focus && focus_id == nodes[idx].path && enabled
+		if !focused || !enabled {
+			nodes[idx].state.dragging = false
+		}
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		runtime_clear_dragging_walk(mut nodes, child, has_focus, focus_id)
+		child = nodes[child].next_sibling
+	}
+}
+
+priv fn runtime_mark_field_reports(
+	mut nodes: Vec<Node>,
+	idx: u64,
+	has_focus: bool,
+	focus_id: u64,
+) {
+	let is_field = false
+	let enabled = false
+	match nodes[idx].kind {
+		NodeKind.Field { enabled: en, .. } => {
+			is_field = true
+			enabled = en
+		},
+		_ => {},
+	}
+	if is_field {
+		let focused = has_focus && focus_id == nodes[idx].path && enabled
+		let caret = nodes[idx].state.caret
+		let anchor = nodes[idx].state.anchor
+		let dragging = nodes[idx].state.dragging
+		if focused != nodes[idx].reported_focused
+			|| caret != nodes[idx].reported_caret
+			|| anchor != nodes[idx].reported_anchor
+			|| dragging != nodes[idx].reported_dragging {
+			nodes[idx].report_due = true
+		}
+	}
+	let child = nodes[idx].first_child
+	while child != NODE_NONE {
+		runtime_mark_field_reports(mut nodes, child, has_focus, focus_id)
+		child = nodes[child].next_sibling
+	}
+}
+
+/// Button/toggle interaction during the view visit: hover/pressed state, click
+/// and keyboard activation, and hover/press animation stepping.
+priv fn runtime_button_visit<M>(mut ui: bloodbane.Ui<M>, idx: u64) -> bool {
+	let path = ui.next[idx].path
+	let is_button = false
+	let enabled = false
+	match ui.next[idx].kind {
+		NodeKind.Button { enabled: en, .. } | NodeKind.Toggle { enabled: en, .. } => {
+			is_button = true
+			enabled = en
+		},
+		_ => {},
+	}
+	if !is_button {
+		return false
+	}
+	let st = node_state_copy(ui.next[idx].state)
+	let hovered = enabled && path == ui.hover_id
+	let pressed = st.pressed
+	let clicked = false
+	if enabled {
+		if ui.input.pointer_pressed && path == ui.press_target {
+			pressed = true
+		}
+		if ui.input.pointer_released {
+			if pressed && path == ui.release_target {
+				clicked = true
+			}
+			pressed = false
+		} else if !ui.input.pointer_down {
+			pressed = false
+		}
+		if ui.has_focus && ui.focus_id == path && (ui.input.enter || ui.input.space) {
+			clicked = true
+		}
+		st.hovered = hovered
+		st.pressed = pressed
+	} else {
+		st.hovered = false
+		st.pressed = false
+	}
+	let hover_target = if enabled && st.hovered { 1.0f32 } else { 0.0f32 }
+	let press_target_v = if enabled && st.pressed { 1.0f32 } else { 0.0f32 }
+	let dt = ui.input.dt
+	st.hover.retarget(hover_target, UI_HOVER_SECONDS)
+	st.press.retarget(press_target_v, UI_PRESS_SECONDS)
+	let _hover_v = st.hover.step(dt)
+	let _press_v = st.press.step(dt)
+	ui.next[idx].state = st
+	clicked
+}
+
+priv fn runtime_field_value_len(nodes: Vec<Node>, idx: u64) -> u64 {
+	match nodes[idx].kind {
+		NodeKind.Field { value, .. } => field_edit_len(value),
+		_ => 0u64,
+	}
+}
+
+priv fn runtime_field_value_clone(nodes: Vec<Node>, idx: u64) -> str {
+	match nodes[idx].kind {
+		NodeKind.Field { value, .. } => value.clone(),
+		_ => "",
+	}
+}
+
+priv fn runtime_field_value_equals(nodes: Vec<Node>, idx: u64, text: str) -> bool {
+	match nodes[idx].kind {
+		NodeKind.Field { value, .. } => value == text,
+		_ => false,
+	}
+}
+
+/// Replaces a field node's value string in place, preserving its resolved
+/// options. Auto-sized fields also refresh `measure_a` and mark layout dirty;
+/// fixed-size fields stay layout-clean while their painted value updates.
+priv fn runtime_field_store_text(mut nodes: Vec<Node>, idx: u64, move new_value: str) {
+	let placeholder = ""
+	let font_size = 0.0f32
+	let radius = 0.0f32
+	let pad_x = 0.0f32
+	let max_len = 0u64
+	let enabled = false
+	let found = false
+	match nodes[idx].kind {
+		NodeKind.Field {
+			placeholder: ph,
+			font_size: fs,
+			radius: r,
+			pad_x: px,
+			max_len: ml,
+			enabled: en,
+			..
+		} => {
+			placeholder = ph.clone()
+			font_size = fs
+			radius = r
+			pad_x = px
+			max_len = ml
+			enabled = en
+			found = true
+		},
+		_ => {},
+	}
+	if !found {
+		return ()
+	}
+	let auto = node_auto_dims(nodes[idx].style)
+	let measure_same = if auto { nodes[idx].measure_a == new_value } else { true }
+	if auto {
+		nodes[idx].kind = NodeKind.Field {
+			value: new_value.clone(),
+			placeholder: move placeholder,
+			font_size: font_size,
+			radius: radius,
+			pad_x: pad_x,
+			max_len: max_len,
+			enabled: enabled,
+		}
+		nodes[idx].measure_a = move new_value
+		if !measure_same {
+			nodes[idx].self_dirty = true
+			nodes[idx].arrange_dirty = true
+		}
+	} else {
+		nodes[idx].kind = NodeKind.Field {
+			value: move new_value,
+			placeholder: move placeholder,
+			font_size: font_size,
+			radius: radius,
+			pad_x: pad_x,
+			max_len: max_len,
+			enabled: enabled,
+		}
+	}
+}
+
+/// Field interaction during the visit: hover/pressed animation, pending event
+/// reporting, text edits and edited-text reporting. `on_event` is invoked while
+/// the field builder's closure is live; no message/closure is retained.
+priv fn runtime_field_visit<M: std.Storable>(
+	mut ui: bloodbane.Ui<M>,
+	idx: u64,
+	on_event: |move bloodbane.FieldEvent| -> M,
+) {
+	let path = ui.next[idx].path
+	let is_field = false
+	let enabled = false
+	let max_len = 0u64
+	match ui.next[idx].kind {
+		NodeKind.Field { enabled: en, max_len: ml, .. } => {
+			is_field = true
+			enabled = en
+			max_len = ml
+		},
+		_ => {},
+	}
+	if !is_field {
+		return ()
+	}
+	let focused = ui.has_focus && ui.focus_id == path && enabled
+	let st = node_state_copy(ui.next[idx].state)
+	let hovered = enabled && path == ui.hover_id
+	let pressed = enabled && hovered && ui.input.pointer_down
+	if !enabled {
+		st.hovered = false
+		st.pressed = false
+		st.dragging = false
+	} else {
+		st.hovered = hovered
+		st.pressed = pressed
+		if !focused {
+			st.dragging = false
+		}
+	}
+	let hover_target = if enabled && st.hovered { 1.0f32 } else { 0.0f32 }
+	let press_target_v = if enabled && st.pressed { 1.0f32 } else { 0.0f32 }
+	let dt = ui.input.dt
+	st.hover.retarget(hover_target, UI_HOVER_SECONDS)
+	st.press.retarget(press_target_v, UI_PRESS_SECONDS)
+	let _hover_v = st.hover.step(dt)
+	let _press_v = st.press.step(dt)
+	ui.next[idx].state = st
+	let value_len = runtime_field_value_len(ui.next, idx)
+	let clamped_caret = field_edit_clamp(ui.next[idx].state.caret, value_len)
+	let clamped_anchor = field_edit_clamp(ui.next[idx].state.anchor, value_len)
+	ui.next[idx].state.caret = clamped_caret
+	ui.next[idx].state.anchor = clamped_anchor
+	// Pending state report from the previous post-view interaction (including
+	// blur events when focus moved away or the field became disabled). Emitted
+	// before any text edits applied this frame.
+	if ui.next[idx].report_due {
+		let cur_caret = ui.next[idx].state.caret
+		let cur_anchor = ui.next[idx].state.anchor
+		let cur_drag = ui.next[idx].state.dragging
+		let ev = bloodbane.FieldEvent {
+			text: runtime_field_value_clone(ui.next, idx),
+			caret: cur_caret,
+			anchor: cur_anchor,
+			dragging: cur_drag,
+			focused: focused,
+		}
+		let msg = on_event(move ev)
+		ui.msgs.push(move msg)
+		ui.stats.messages += 1u64
+		ui.next[idx].report_due = false
+		ui.next[idx].reported_focused = focused
+		ui.next[idx].reported_caret = cur_caret
+		ui.next[idx].reported_anchor = cur_anchor
+		ui.next[idx].reported_dragging = cur_drag
+	}
+	let typed_present = !ui.input.typed.is_empty()
+	let bs_count = ui.input.backspace
+	if focused && (typed_present || bs_count > 0u64) {
+		let current_text = runtime_field_value_clone(ui.next, idx)
+		let caret = ui.next[idx].state.caret
+		let anchor = ui.next[idx].state.anchor
+		let dragging = ui.next[idx].state.dragging
+		let state_applied = false
+		let blink_reset = false
+		if typed_present {
+			state_applied = true
+			blink_reset = true
+			for ch in ui.input.typed.chars() {
+				let res = field_edit_insert_cp(mut ui.edit_scratch, current_text, caret, anchor, ch, max_len)
+				let rc = res.caret
+				let ra = res.anchor
+				let rchanged = res.changed
+				if rchanged {
+					current_text = res.text
+				}
+				caret = rc
+				anchor = ra
+				dragging = false
+			}
+		}
+		if bs_count > 0u64 {
+			let left = bs_count
+			let i = 0u64
+			while i < left {
+				let res = field_edit_backspace(mut ui.edit_scratch, current_text, caret, anchor)
+				if !res.changed {
+					break ()
+				}
+				let rc = res.caret
+				let ra = res.anchor
+				current_text = res.text
+				caret = rc
+				anchor = ra
+				dragging = false
+				state_applied = true
+				blink_reset = true
+				i += 1u64
+			}
+		}
+		if state_applied {
+			ui.next[idx].state.caret = caret
+			ui.next[idx].state.anchor = anchor
+			ui.next[idx].state.dragging = dragging
+		}
+		if blink_reset {
+			ui.cursor_visible = true
+			ui.cursor_elapsed = 0.0f32
+			ui.frame_blink_reset = true
+		}
+		let final_changed = !runtime_field_value_equals(ui.next, idx, current_text)
+		if final_changed {
+			runtime_field_store_text(mut ui.next, idx, move current_text)
+			let new_caret = ui.next[idx].state.caret
+			let new_anchor = ui.next[idx].state.anchor
+			let new_drag = ui.next[idx].state.dragging
+			let ev = bloodbane.FieldEvent {
+				text: runtime_field_value_clone(ui.next, idx),
+				caret: new_caret,
+				anchor: new_anchor,
+				dragging: new_drag,
+				focused: focused,
+			}
+			let msg = on_event(move ev)
+			ui.msgs.push(move msg)
+			ui.stats.messages += 1u64
+			ui.next[idx].report_due = false
+			ui.next[idx].reported_focused = focused
+			ui.next[idx].reported_caret = new_caret
+			ui.next[idx].reported_anchor = new_anchor
+			ui.next[idx].reported_dragging = new_drag
+		}
+	}
+}
+
+/// Caret codepoint index at a pointer x position clamped to the field's inner
+/// horizontal rect, using the field's current value and text metrics.
+priv fn runtime_field_caret_at<T: ?Discard + bloodbane.TextLayout>(
+	nodes: Vec<Node>,
+	idx: u64,
+	abs_x: f32,
+	width: f32,
+	pointer_x: f32,
+	metrics: T,
+) -> u64 {
+	let is_field = false
+	let font_size = 0.0f32
+	let pad_x = 0.0f32
+	match nodes[idx].kind {
+		NodeKind.Field { font_size: fs, pad_x: px, .. } => {
+			is_field = true
+			font_size = fs
+			pad_x = px
+		},
+		_ => {},
+	}
+	if !is_field {
+		return 0u64
+	}
+	let left = abs_x + pad_x
+	let right = abs_x + width - pad_x
+	let px = pointer_x
+	let clamped = if !px.is_finite() {
+		left
+	} else if px < left {
+		left
+	} else if px > right {
+		right
+	} else {
+		px
+	}
+	let x = clamped - left
+	if !(x > 0.0f32) {
+		return 0u64
+	}
+	let caret = 0u64
+	match nodes[idx].kind {
+		NodeKind.Field { value, .. } => {
+			caret = bloodbane.TextLayout.caret_index_at(metrics, value, font_size, x)
+		},
+		_ => {},
+	}
+	caret
+}
+
+/// Metric-dependent post-view work: pointer focus/caret/drag, release, focus
+/// traversal, blink stepping and field report flags. Runs before layout using
+/// the previous painted geometry carried by matched nodes.
+priv fn runtime_post_view<M, T: ?Discard + bloodbane.TextLayout>(
+	mut ui: bloodbane.Ui<M>,
+	metrics: T,
+) {
+	// Pointer press on an enabled field/button focuses it.
+	if ui.input.pointer_pressed && ui.press_target != NODE_NONE {
+		let target = ui.press_target
+		let pos = runtime_find_node(ui.next, 0u64, 0.0f32, 0.0f32, target)
+		if pos.idx != NODE_NONE {
+			let is_field = false
+			let is_button = false
+			let enabled = false
+			match ui.next[pos.idx].kind {
+				NodeKind.Field { enabled: en, .. } => {
+					is_field = true
+					enabled = en
+				},
+				NodeKind.Button { enabled: en, .. } | NodeKind.Toggle { enabled: en, .. } => {
+					is_button = true
+					enabled = en
+				},
+				_ => {},
+			}
+			if is_field && enabled {
+				ui.has_focus = true
+				ui.focus_id = target
+				ui.focus_visible = false
+				ui.cursor_visible = true
+				ui.cursor_elapsed = 0.0f32
+				ui.frame_blink_reset = true
+				let caret = runtime_field_caret_at(
+					ui.next,
+					pos.idx,
+					pos.x,
+					pos.w,
+					ui.input.pointer_x,
+					metrics,
+				)
+				ui.next[pos.idx].state.caret = caret
+				ui.next[pos.idx].state.anchor = caret
+				if ui.input.pointer_released {
+					ui.next[pos.idx].state.dragging = false
+					ui.drag_id = NODE_NONE
+				} else {
+					ui.next[pos.idx].state.dragging = true
+					ui.drag_id = target
+				}
+			} else if is_button && enabled {
+				ui.has_focus = true
+				ui.focus_id = target
+				ui.focus_visible = false
+				ui.frame_blink_reset = true
+			}
+		}
+	}
+	// Pointer release finishes an active drag, keeping the selection.
+	if ui.input.pointer_released && ui.drag_id != NODE_NONE {
+		let target = ui.drag_id
+		let pos = runtime_find_node(ui.next, 0u64, 0.0f32, 0.0f32, target)
+		if pos.idx != NODE_NONE {
+			let is_field = false
+			match ui.next[pos.idx].kind {
+				NodeKind.Field { .. } => { is_field = true },
+				_ => {},
+			}
+			if is_field {
+				ui.next[pos.idx].state.dragging = false
+			}
+		}
+		ui.drag_id = NODE_NONE
+	}
+	// Active drag still down: recompute caret from the pointer; stale drags clear.
+	if ui.drag_id != NODE_NONE {
+		let target = ui.drag_id
+		let pos = runtime_find_node(ui.next, 0u64, 0.0f32, 0.0f32, target)
+		if pos.idx == NODE_NONE {
+			ui.drag_id = NODE_NONE
+		} else {
+			let is_field = false
+			let enabled = false
+			match ui.next[pos.idx].kind {
+				NodeKind.Field { enabled: en, .. } => {
+					is_field = true
+					enabled = en
+				},
+				_ => {},
+			}
+			let dragging_now = ui.next[pos.idx].state.dragging
+			if !is_field || !enabled || !dragging_now || !ui.input.pointer_down || !ui.has_focus || ui.focus_id != target {
+				if is_field {
+					ui.next[pos.idx].state.dragging = false
+				}
+				ui.drag_id = NODE_NONE
+			} else {
+				let caret = runtime_field_caret_at(
+					ui.next,
+					pos.idx,
+					pos.x,
+					pos.w,
+					ui.input.pointer_x,
+					metrics,
+				)
+				if caret != ui.next[pos.idx].state.caret {
+					ui.next[pos.idx].state.caret = caret
+					ui.cursor_visible = true
+					ui.cursor_elapsed = 0.0f32
+					ui.frame_blink_reset = true
+				}
+			}
+		}
+	}
+	// Focus traversal (ignored when a pointer press already chose the focus target).
+	if !ui.input.pointer_pressed {
+		if ui.input.escape {
+			let old_focus = ui.focus_id
+			if ui.has_focus {
+				runtime_collapse_field_path(mut ui.next, old_focus)
+				if ui.drag_id == old_focus {
+					ui.drag_id = NODE_NONE
+				}
+			}
+			ui.has_focus = false
+			ui.focus_id = 0u64
+			ui.focus_visible = false
+			ui.cursor_visible = true
+			ui.cursor_elapsed = 0.0f32
+			ui.frame_blink_reset = true
+		} else if ui.input.tab || ui.input.backtab {
+			let count = runtime_focus_count(ui.next, 0u64)
+			if count == 0u64 {
+				if ui.has_focus {
+					let old_focus = ui.focus_id
+					runtime_collapse_field_path(mut ui.next, old_focus)
+					if ui.drag_id == old_focus {
+						ui.drag_id = NODE_NONE
+					}
+					ui.has_focus = false
+					ui.focus_id = 0u64
+					ui.focus_visible = false
+					ui.cursor_visible = true
+					ui.cursor_elapsed = 0.0f32
+					ui.frame_blink_reset = true
+				}
+			} else {
+				let seen = 0u64
+				let current_idx = if ui.has_focus {
+					runtime_focus_index_walk(ui.next, 0u64, ui.focus_id, mut seen)
+				} else {
+					NODE_NONE
+				}
+				let next_idx = if ui.input.tab {
+					if current_idx == NODE_NONE { 0u64 } else { (current_idx + 1u64) % count }
+				} else if current_idx == NODE_NONE || current_idx == 0u64 {
+					count - 1u64
+				} else {
+					current_idx - 1u64
+				}
+				let seen2 = 0u64
+				let new_path = runtime_focus_nth(ui.next, 0u64, next_idx, mut seen2)
+				if new_path != NODE_NONE {
+					if ui.has_focus && ui.focus_id != new_path {
+						let old_focus = ui.focus_id
+						runtime_collapse_field_path(mut ui.next, old_focus)
+						if ui.drag_id == old_focus {
+							ui.drag_id = NODE_NONE
+						}
+					}
+					ui.has_focus = true
+					ui.focus_id = new_path
+					ui.focus_visible = true
+					ui.cursor_visible = true
+					ui.cursor_elapsed = 0.0f32
+					ui.frame_blink_reset = true
+				}
+			}
+		} else if ui.has_focus {
+			let pos = runtime_find_node(ui.next, 0u64, 0.0f32, 0.0f32, ui.focus_id)
+			let still_ok = pos.idx != NODE_NONE && runtime_node_focusable(ui.next, pos.idx)
+			if !still_ok {
+				let old_focus = ui.focus_id
+				runtime_collapse_field_path(mut ui.next, old_focus)
+				if ui.drag_id == old_focus {
+					ui.drag_id = NODE_NONE
+				}
+				ui.has_focus = false
+				ui.focus_id = 0u64
+				ui.focus_visible = false
+				ui.cursor_visible = true
+				ui.cursor_elapsed = 0.0f32
+				ui.frame_blink_reset = true
+			}
+		}
+	}
+	let has_focus_now = ui.has_focus
+	let focus_now = ui.focus_id
+	runtime_clear_dragging_walk(mut ui.next, 0u64, has_focus_now, focus_now)
+	// Focused field caret blink: half-period toggle, clamped/validated dt.
+	if !ui.input.pointer_pressed && !ui.frame_blink_reset && ui.has_focus {
+		let pos = runtime_find_node(ui.next, 0u64, 0.0f32, 0.0f32, ui.focus_id)
+		if pos.idx != NODE_NONE {
+			let is_field = false
+			let enabled = false
+			match ui.next[pos.idx].kind {
+				NodeKind.Field { enabled: en, .. } => {
+					is_field = true
+					enabled = en
+				},
+				_ => {},
+			}
+			if is_field && enabled {
+				let raw_dt = ui.input.dt
+				if raw_dt.is_finite() && raw_dt > 0.0f32 {
+					let dt = if raw_dt > 1.0f32 { 1.0f32 } else { raw_dt }
+					ui.cursor_elapsed = ui.cursor_elapsed + dt
+					if ui.cursor_elapsed >= UI_CURSOR_BLINK_HALF_SECONDS {
+						ui.cursor_elapsed = ui.cursor_elapsed - UI_CURSOR_BLINK_HALF_SECONDS
+						ui.cursor_visible = !ui.cursor_visible
+					}
+				}
+			}
+		}
+	}
+	let hf = ui.has_focus
+	let fid = ui.focus_id
+	runtime_mark_field_reports(mut ui.next, 0u64, hf, fid)
+}
+
+/// Advances the UI by one frame: pre-view hit test, one view pass with
+/// interaction, post-view focus/editing work, incremental layout, arena swap
+/// and FIFO message delivery. App state mutated by `update` is visible in the
+/// next frame's view; paint uses this frame's built tree.
+pub fn bloodbane.Ui.advance<A, M: std.Storable, T: ?Discard + bloodbane.TextLayout>(
+	mut ui: bloodbane.Ui<M>,
+	input: bloodbane.UiInput,
+	metrics: T,
+	mut app: A,
+	view: |A, mut bloodbane.Ui<M>| -> (),
+	update: |mut A, move M| -> (),
+) {
+	let epoch_changed = input.metrics_epoch != ui.last_epoch
+	ui.last_epoch = input.metrics_epoch
+	ui.stats = bloodbane.UiStats {}
+	ui.frame_blink_reset = false
+	runtime_store_input(mut ui, input)
+	// Pre-view hit test against the retained previous painted tree.
+	let hit = runtime_hit_test(mut ui)
+	ui.hover_id = hit
+	ui.press_target = if ui.input.pointer_pressed && hit != NODE_NONE { hit } else { NODE_NONE }
+	ui.release_target = if ui.input.pointer_released && hit != NODE_NONE { hit } else { NODE_NONE }
+	if ui.input.pointer_pressed {
+		let old_focus = ui.focus_id
+		if ui.has_focus {
+			runtime_collapse_field_path(mut ui.nodes, old_focus)
+		}
+		ui.has_focus = false
+		ui.focus_id = 0u64
+		ui.focus_visible = false
+		ui.cursor_visible = true
+		ui.cursor_elapsed = 0.0f32
+		ui.drag_id = NODE_NONE
+		ui.frame_blink_reset = true
+	}
+	// Build the next tree and run the app's view once.
+	runtime_begin_tree(mut ui)
+	runtime_push_root(mut ui)
+	view(app, mut ui)
+	runtime_finish_root(mut ui)
+	// Metric-dependent post-view interaction before layout.
+	runtime_post_view(mut ui, metrics)
+	// Incremental layout with cached intrinsics; may skip entirely.
+	if epoch_changed {
+		layout_invalidate_metrics(mut ui.next)
+	}
+	let bounds = ui.bounds
+	layout_run(mut ui.next, bounds, metrics, mut ui.layout_scratch, mut ui.stats)
+	// Swap the retained arena and reuse the old buffer for next frame.
+	std.mem.swap(mut ui.nodes, mut ui.next)
+	ui.next.clear()
+	// Deliver messages FIFO using reverse+pop so the queue buffer is retained.
+	let count = ui.msgs.len()
+	if count > 0u64 {
+		ui.msgs.reverse()
+		let i = 0u64
+		while i < count {
+			let msg = ui.msgs.pop() catch { NotFound {} => break }
+			update(mut app, move msg)
+			i += 1u64
+		}
+	}
+}

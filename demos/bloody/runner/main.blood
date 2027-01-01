@@ -81,7 +81,7 @@ fn frame_name(index: u64) -> str {
 }
 
 fn render_demo_world(
-	demo: bloodbane_demo.Demo,
+	ui: bloodbane.Ui<bloodbane_demo.Msg>,
 	atlas: render.FontAtlas,
 	texture: assets.TextureData,
 	texture_hash: u64,
@@ -103,8 +103,8 @@ fn render_demo_world(
 		width.to_f32() / bloodbane_demo.DEMO_WIDTH,
 		height.to_f32() / bloodbane_demo.DEMO_HEIGHT,
 	)
-	let painter = bloodbane_render.ui_painter(draw, atlas)
-	bloodbane_demo.demo_paint(mut painter, demo)
+	let painter = bloodbane_bloody.painter(draw, atlas)
+	ui.paint(mut painter)
 	render.Draw2D.flush_into(mut painter.draw, mut rw)
 	rw
 }
@@ -119,7 +119,7 @@ priv fn render_demo(
 		std.sys.Fs.make_dir_all(options.out_dir)?
 		let (atlas, texture) = render.default_font(UI_FONT_SLOT)
 		let texture_hash = render.hash_texture_data(texture)
-		let metrics = bloodbane_render.text_metrics(atlas)
+		let metrics = bloodbane_bloody.metrics(atlas)
 		let batch_cache = render.Batch2DCache.init()?
 		defer render.Batch2DCache.destroy(move batch_cache)
 		let target = gpu_api.Gpu.create_texture(gpu_api.TextureDesc {
@@ -131,10 +131,15 @@ priv fn render_demo(
 		defer gpu_api.Gpu.destroy_texture(move target)
 		let scratch = render.FrameScratch2D.new()
 		let demo = bloodbane_demo.demo_new()
+		let ui: bloodbane.Ui<bloodbane_demo.Msg> = bloodbane.Ui.new(
+			bloodbane.Theme.dark(),
+			bloodbane_demo.DEMO_WIDTH,
+			bloodbane_demo.DEMO_HEIGHT,
+		)
 		for frame in 0u64..options.frames {
-			bloodbane_demo.demo_step(mut demo, metrics, frame)
+			bloodbane_demo.demo_step(mut demo, mut ui, metrics, frame)
 			let rw = bloodbane_bloody_demo.render_demo_world(
-				demo,
+				ui,
 				atlas,
 				texture,
 				texture_hash,

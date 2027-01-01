@@ -1,0 +1,283 @@
+namespace bloodbane
+
+// Public value types and options shared by the declarative view API.
+
+/// Edge insets in logical units (left, top, right, bottom).
+@derive(Copy, std.Eq, std.Show)
+pub struct bloodbane.Insets {
+	pub left: f32 = 0.0f32
+	pub top: f32 = 0.0f32
+	pub right: f32 = 0.0f32
+	pub bottom: f32 = 0.0f32
+}
+
+/// Inset with the same value on every edge.
+pub fn bloodbane.Insets.all(value: f32) -> bloodbane.Insets {
+	bloodbane.Insets { left: value, top: value, right: value, bottom: value }
+}
+
+/// Insets with `x` on the left/right edges and `y` on the top/bottom edges.
+pub fn bloodbane.Insets.xy(x: f32, y: f32) -> bloodbane.Insets {
+	bloodbane.Insets { left: x, top: y, right: x, bottom: y }
+}
+
+/// Insets with explicit left, top, right and bottom values.
+pub fn bloodbane.Insets.ltrb(left: f32, top: f32, right: f32, bottom: f32) -> bloodbane.Insets {
+	bloodbane.Insets { left: left, top: top, right: right, bottom: bottom }
+}
+
+/// Width or height rule along a layout axis.
+///
+/// `Auto` uses the node's intrinsic size, `Fixed(v)` uses `v` logical units and
+/// `Percent(p)` uses `p` percent of the container's inner size.
+@derive(Copy, std.Show)
+pub enum bloodbane.Dimension {
+	Auto
+	Fixed(f32)
+	Percent(f32)
+}
+
+/// Cross-axis alignment for flex items and wrapped lines.
+@derive(Copy, std.Eq, std.Show)
+pub enum bloodbane.Align {
+	Start
+	Center
+	End
+	Stretch
+}
+
+/// Main-axis distribution of flex items on a line.
+@derive(Copy, std.Eq, std.Show)
+pub enum bloodbane.Justify {
+	Start
+	Center
+	End
+	SpaceBetween
+	SpaceAround
+	SpaceEvenly
+}
+
+/// Whether flex items stay on one line or wrap onto multiple lines.
+@derive(Copy, std.Eq, std.Show)
+pub enum bloodbane.Wrap {
+	NoWrap
+	Wrap
+}
+
+/// Horizontal alignment of label text within its laid-out rectangle.
+@derive(Copy, std.Eq, std.Show)
+pub enum bloodbane.TextAlign {
+	Start
+	Center
+	End
+}
+
+/// Options for `ui.column`; defaults stack children vertically with no gap or padding.
+@derive(std.Show)
+pub struct bloodbane.ColumnOpts {
+	pub gap: f32 = 0.0f32
+	pub padding: bloodbane.Insets = bloodbane.Insets {}
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub justify: bloodbane.Justify = bloodbane.Justify.Start
+	pub align: bloodbane.Align = bloodbane.Align.Stretch
+	pub align_content: bloodbane.Align = bloodbane.Align.Stretch
+	pub wrap: bloodbane.Wrap = bloodbane.Wrap.NoWrap
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Options for `ui.row`; defaults place children horizontally with no gap or padding.
+@derive(std.Show)
+pub struct bloodbane.RowOpts {
+	pub gap: f32 = 0.0f32
+	pub padding: bloodbane.Insets = bloodbane.Insets {}
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub justify: bloodbane.Justify = bloodbane.Justify.Start
+	pub align: bloodbane.Align = bloodbane.Align.Stretch
+	pub align_content: bloodbane.Align = bloodbane.Align.Stretch
+	pub wrap: bloodbane.Wrap = bloodbane.Wrap.NoWrap
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Options for `ui.panel`; a painted column container. `color` defaults to
+/// `theme.panel` and `radius` to `theme.radius`.
+@derive(std.Show)
+pub struct bloodbane.PanelOpts {
+	pub gap: f32 = 0.0f32
+	pub padding: bloodbane.Insets = bloodbane.Insets {}
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub justify: bloodbane.Justify = bloodbane.Justify.Start
+	pub align: bloodbane.Align = bloodbane.Align.Stretch
+	pub align_content: bloodbane.Align = bloodbane.Align.Stretch
+	pub wrap: bloodbane.Wrap = bloodbane.Wrap.NoWrap
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+	pub color: Option<bloodbane.Color> = .None
+	pub radius: Option<f32> = .None
+}
+
+/// Options for `ui.label`; `size` of `0` uses `theme.font_size`, `color` of
+/// `.None` uses `theme.text` and `align` defaults to `.Start`.
+@derive(std.Show)
+pub struct bloodbane.LabelOpts {
+	pub size: f32 = 0.0f32
+	pub color: Option<bloodbane.Color> = .None
+	pub align: bloodbane.TextAlign = bloodbane.TextAlign.Start
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Options for `ui.button` and `ui.toggle`; `font_size` of `0` uses
+/// `theme.font_size`, `radius` of `.None` uses `theme.radius`, and controls
+/// are enabled by default.
+@derive(std.Show)
+pub struct bloodbane.ButtonOpts {
+	pub kind: bloodbane.ButtonKind = bloodbane.ButtonKind.Secondary
+	pub font_size: f32 = 0.0f32
+	pub radius: Option<f32> = .None
+	pub enabled: bool = true
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Options for `ui.field` and `ui.field_with`; `max_len` of `0` is unlimited,
+/// `font_size` of `0` uses `theme.font_size`, `radius` of `.None` uses
+/// `theme.radius`, and fields are enabled by default.
+@derive(std.Show)
+pub struct bloodbane.FieldOpts {
+	pub max_len: u64 = 0u64
+	pub font_size: f32 = 0.0f32
+	pub radius: Option<f32> = .None
+	pub enabled: bool = true
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Options for `ui.progress_bar`; `track` and `fill` default to the theme's
+/// progress tokens and `radius` to `theme.radius`.
+@derive(std.Show)
+pub struct bloodbane.ProgressOpts {
+	pub track: Option<bloodbane.Color> = .None
+	pub fill: Option<bloodbane.Color> = .None
+	pub radius: Option<f32> = .None
+	pub width: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub height: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub basis: bloodbane.Dimension = bloodbane.Dimension.Auto
+	pub grow: f32 = 0.0f32
+	pub shrink: f32 = 1.0f32
+	pub margin: bloodbane.Insets = bloodbane.Insets {}
+	pub min_width: Option<f32> = .None
+	pub max_width: Option<f32> = .None
+	pub min_height: Option<f32> = .None
+	pub max_height: Option<f32> = .None
+	pub align_self: Option<bloodbane.Align> = .None
+}
+
+/// Pointer, keyboard, text and timing input for one UI frame.
+///
+/// Pointer coordinates are in logical UI units. Key flags are edge events for
+/// the frame; `typed` is applied in order followed by `backspace` deletions.
+/// Changing `metrics_epoch` invalidates metric-dependent text intrinsics.
+@derive(std.Show)
+pub struct bloodbane.UiInput {
+	pub pointer_x: f32 = 0.0f32
+	pub pointer_y: f32 = 0.0f32
+	pub pointer_down: bool = false
+	pub pointer_pressed: bool = false
+	pub pointer_released: bool = false
+	pub dt: f32 = 0.0f32
+	pub typed: str = ""
+	pub backspace: u32 = 0u32
+	pub enter: bool = false
+	pub space: bool = false
+	pub tab: bool = false
+	pub backtab: bool = false
+	pub escape: bool = false
+	pub metrics_epoch: u64 = 0u64
+}
+
+/// Input with no pointer, keyboard or text activity.
+pub fn bloodbane.UiInput.empty() -> bloodbane.UiInput {
+	bloodbane.UiInput {}
+}
+
+/// Text, caret, selection and focus snapshot reported by a field.
+@derive(std.Show)
+pub struct bloodbane.FieldEvent {
+	pub text: str = ""
+	pub caret: u64 = 0u64
+	pub anchor: u64 = 0u64
+	pub dragging: bool = false
+	pub focused: bool = false
+}
+
+/// Per-frame UI statistics reset at the start of each `advance` and read after.
+///
+/// `nodes` is the built node count; `nodes_reused`/`nodes_created` partition it
+/// for reconciled nodes. `layout_passes` is `0` or `1`; `nodes_measured`,
+/// `nodes_arranged` and `text_measures` count layout work. `hit_visits` counts
+/// pre-view pointer hit tests and `messages` counts emitted messages.
+@derive(std.Eq, std.Show)
+pub struct bloodbane.UiStats {
+	pub nodes: u64 = 0u64
+	pub nodes_reused: u64 = 0u64
+	pub nodes_created: u64 = 0u64
+	pub layout_passes: u64 = 0u64
+	pub nodes_measured: u64 = 0u64
+	pub nodes_arranged: u64 = 0u64
+	pub text_measures: u64 = 0u64
+	pub hit_visits: u64 = 0u64
+	pub messages: u64 = 0u64
+}

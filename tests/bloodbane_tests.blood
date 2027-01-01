@@ -1,496 +1,202 @@
 namespace bloodbane
 
-priv struct bloodbane.Recorder {
-	pub rects: Vec<bloodbane.Rect> = []
-	pub colors: Vec<bloodbane.Color> = []
-	pub texts: Vec<str> = []
-	pub text_ys: Vec<f32> = []
-	pub center_ratio: f32 = 0.5f32
+// Low-level primitive tests retained for the declarative view rewrite.
+// Covers Color, Anim, TextLayout defaults, text codepoint helpers and Theme
+// tokens/contrast; runtime/paint tests live in view_runtime_tests.blood.
+
+@derive(Copy, std.Show)
+priv struct bloodbane.PrimLayout {
+	pub char_w: f32 = 10.0f32
 }
 
-impl bloodbane.TextLayout for bloodbane.Recorder {
-	fn text_width(p: bloodbane.Recorder, text: str, size: f32) -> f32 {
-		let _ = p
-		bloodbane.text_len(text).to_f32() * size
-	}
-	fn text_center_offset(p: bloodbane.Recorder, size: f32) -> f32 {
-		size * p.center_ratio
-	}
-}
-
-impl bloodbane.Painter for bloodbane.Recorder {
-	fn rect(mut p: bloodbane.Recorder, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color) {
-		let _ = radius
-		p.rects.push(bloodbane.Rect.new(x, y, w, h))
-		p.colors.push(color)
-	}
-	fn text(mut p: bloodbane.Recorder, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
-		let _ = x
+impl bloodbane.TextLayout for bloodbane.PrimLayout {
+	fn text_width(p: bloodbane.PrimLayout, text: str, size: f32) -> f32 {
 		let _ = size
-		let _ = color
-		p.texts.push(text.clone())
-		p.text_ys.push(y)
+		text_len(text).to_f32() * p.char_w
+	}
+	fn text_center_offset(p: bloodbane.PrimLayout, size: f32) -> f32 {
+		let _ = p
+		size * 0.5f32
 	}
 }
 
-priv fn bloodbane.tests_press(x: f32, y: f32) -> bloodbane.FrameInput {
-	bloodbane.FrameInput {
-		pointer_x: x, pointer_y: y,
-		pointer_down: true, pointer_pressed: true, pointer_released: false,
-		dt: 0.016f32,
-	}
+priv fn bloodbane.prim_near(a: f32, b: f32) -> bool {
+	std.f32.abs(a - b) < 0.001f32
 }
 
-priv fn bloodbane.tests_release(x: f32, y: f32) -> bloodbane.FrameInput {
-	bloodbane.FrameInput {
-		pointer_x: x, pointer_y: y,
-		pointer_down: false, pointer_pressed: false, pointer_released: true,
-		dt: 0.016f32,
-	}
+priv fn bloodbane.prim_color_near(a: bloodbane.Color, b: bloodbane.Color) -> bool {
+	bloodbane.prim_near(a.r, b.r)
+		&& bloodbane.prim_near(a.g, b.g)
+		&& bloodbane.prim_near(a.b, b.b)
+		&& bloodbane.prim_near(a.a, b.a)
 }
 
-priv fn bloodbane.tests_move(x: f32, y: f32) -> bloodbane.FrameInput {
-	bloodbane.FrameInput { pointer_x: x, pointer_y: y, dt: 0.016f32 }
-}
-
-priv fn bloodbane.tests_drag(x: f32, y: f32) -> bloodbane.FrameInput {
-	bloodbane.FrameInput {
-		pointer_x: x, pointer_y: y,
-		pointer_down: true, pointer_pressed: false, pointer_released: false,
-		dt: 0.016f32,
-	}
-}
-
-test "button clicks on release inside only" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(10.0f32, 10.0f32, 80.0f32, 24.0f32)
-	assert(!bloodbane.button_update(mut s, bloodbane.tests_press(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
-	assert(bloodbane.button_update(mut s, bloodbane.tests_release(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
-	assert(!bloodbane.button_update(mut s, bloodbane.tests_press(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
-	assert(!bloodbane.button_update(mut s, bloodbane.tests_release(2.0f32, 2.0f32), "b", r, bloodbane.ControlState { enabled: true }))
-	assert(!bloodbane.button_update(mut s, bloodbane.tests_press(2.0f32, 2.0f32), "b", r, bloodbane.ControlState { enabled: true }))
-	assert(!bloodbane.button_update(mut s, bloodbane.tests_release(20.0f32, 20.0f32), "b", r, bloodbane.ControlState { enabled: true }))
-}
-
-test "button activates by keyboard and ignores disabled" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 40.0f32, 20.0f32)
-	assert(bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "go", r, bloodbane.ControlState { enabled: true, activate: true }))
-	let off = bloodbane.FrameInput {
-		pointer_x: 10.0f32, pointer_y: 10.0f32,
-		pointer_down: true, pointer_pressed: true, pointer_released: true,
-		dt: 0.016f32,
-	}
-	assert(!bloodbane.button_update(mut s, off, "disabled", r, bloodbane.ControlState { enabled: false, activate: true }))
-}
-
-test "hover and press colours animate toward their tints and settle" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 40.0f32, 20.0f32)
-	let style = bloodbane.ButtonStyle {
-		bg: bloodbane.Color.rgb(0.1f32, 0.1f32, 0.1f32),
-		text: bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32),
-	}
-	let _ = bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "b", r, bloodbane.ControlState { enabled: true })
-	let rec = bloodbane.Recorder {}
-	bloodbane.button_paint(mut rec, s, "b", r, "OK", style, bloodbane.ControlState {})
-	let rest = rec.colors[0]
-	for _ in 0..20u64 {
-		let _ = bloodbane.button_update(mut s, bloodbane.tests_move(10.0f32, 10.0f32), "b", r, bloodbane.ControlState { enabled: true })
-	}
-	let rec2 = bloodbane.Recorder {}
-	bloodbane.button_paint(mut rec2, s, "b", r, "OK", style, bloodbane.ControlState {})
-	let hovered = rec2.colors[0]
-	let expected_hover = bloodbane.Color.mix(style.bg, style.text, bloodbane.HOVER_MIX)
-	assert(hovered.r > rest.r + 0.01f32)
-	assert(std.f32.abs(hovered.r - expected_hover.r) < 0.001f32)
-	let _ = bloodbane.button_update(mut s, bloodbane.tests_press(10.0f32, 10.0f32), "b", r, bloodbane.ControlState { enabled: true })
-	for _ in 0..20u64 {
-		let held = bloodbane.FrameInput { pointer_x: 10.0f32, pointer_y: 10.0f32, pointer_down: true, dt: 0.016f32 }
-		let _ = bloodbane.button_update(mut s, held, "b", r, bloodbane.ControlState { enabled: true })
-	}
-	let rec3 = bloodbane.Recorder {}
-	bloodbane.button_paint(mut rec3, s, "b", r, "OK", style, bloodbane.ControlState {})
-	let pressed = rec3.colors[0]
-	let expected_pressed = bloodbane.Color.mix(style.bg, style.text, bloodbane.PRESS_MIX)
-	assert(std.f32.abs(pressed.r - expected_pressed.r) < 0.001f32)
-}
-
-test "focus ring and disabled opacity are painted" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(4.0f32, 4.0f32, 40.0f32, 20.0f32)
-	let style = bloodbane.ButtonStyle {
-		bg: bloodbane.Color.rgb(0.2f32, 0.2f32, 0.2f32),
-		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
-	}
-	let rec = bloodbane.Recorder {}
-	bloodbane.button_paint(mut rec, s, "f", r, "Go", style, bloodbane.ControlState { focused: true })
-	assert(rec.rects.len() == 2u64)
-	assert(rec.rects[0].x < r.x)
-	let disabled = bloodbane.ButtonStyle { disabled: true, ..style }
-	let rec2 = bloodbane.Recorder {}
-	bloodbane.button_paint(mut rec2, s, "f", r, "Go", disabled, bloodbane.ControlState {})
-	assert(rec2.colors[0].a < style.bg.a)
-}
-
-test "toggle paint uses the active fill and field shows placeholder then text" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 120.0f32, 24.0f32)
-	let style = bloodbane.ButtonStyle {
-		bg: bloodbane.Color.rgb(0.1f32, 0.1f32, 0.1f32),
-		on_bg: bloodbane.Color.rgb(0.3f32, 0.7f32, 0.3f32),
-		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
-	}
-	let off = bloodbane.Recorder {}
-	bloodbane.button_paint(mut off, s, "t", r, "Water: OFF", style, bloodbane.ControlState {})
-	let on = bloodbane.Recorder {}
-	bloodbane.button_paint(mut on, s, "t", r, "Water: ON", style, bloodbane.ControlState { active: true })
-	assert(on.colors[0].g > off.colors[0].g + 0.2f32)
-
-	let field_style = bloodbane.FieldStyle {
-		bg: bloodbane.Color.rgb(0.1f32, 0.1f32, 0.1f32),
-		focus_bg: bloodbane.Color.rgb(0.2f32, 0.3f32, 0.2f32),
-		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
-		placeholder: bloodbane.Color.rgb(0.5f32, 0.5f32, 0.5f32),
-		font_size: 12.0f32,
-	}
-	let empty = bloodbane.Recorder {}
-	bloodbane.field_paint(mut empty, s, "fld", r, "", "(empty)", field_style)
-	assert(empty.texts[0] == "(empty)")
-	let focused_state = bloodbane.State.new()
-	bloodbane.focus_field(mut focused_state, "fld")
-	let filled = bloodbane.Recorder {}
-	bloodbane.field_paint(mut filled, focused_state, "fld", r, "Ada", "(empty)", field_style)
-	assert(filled.texts[0] == "Ada")
-	assert(filled.colors[0].g > empty.colors[0].g + 0.1f32)
-}
-
-test "field focuses on press inside and state rows are reused by key" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 120.0f32, 24.0f32)
-	let m = bloodbane.Recorder {}
-	let st = bloodbane.FieldStyle {}
-	assert(!bloodbane.field_update(mut s, m, bloodbane.tests_move(5.0f32, 5.0f32), "f", r, "Ada", st, true))
-	assert(bloodbane.field_update(mut s, m, bloodbane.tests_press(5.0f32, 5.0f32), "f", r, "Ada", st, true))
-	assert(!bloodbane.field_update(mut s, m, bloodbane.tests_release(5.0f32, 5.0f32), "f", r, "Ada", st, true))
-	assert(!bloodbane.field_update(mut s, m, bloodbane.tests_press(5.0f32, 5.0f32), "f", r, "Ada", st, false))
-	let _ = bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "b", r, bloodbane.ControlState { enabled: true })
-	let rows = s.rows.len()
-	let _ = bloodbane.button_update(mut s, bloodbane.FrameInput.empty(), "b", r, bloodbane.ControlState { enabled: true })
-	let _ = bloodbane.field_update(mut s, m, bloodbane.FrameInput.empty(), "f", r, "Ada", st, true)
-	assert(s.rows.len() == rows)
-}
-
-test "panels and fitted labels route through the painter" {
-	let rw = 1u64
-	let rec = bloodbane.Recorder {}
-	let r = bloodbane.Rect.new(2.0f32, 3.0f32, 50.0f32, 0.0f32)
-	bloodbane.panel(mut rec, r, 8.0f32, bloodbane.Color.rgb(0.1f32, 0.2f32, 0.3f32))
-	assert(rec.rects.len() == 1u64)
-	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 300.0f32)
-	assert(rec.texts.len() == 1u64)
-	assert(rec.texts[0] == "a long status line")
-	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 30.0f32)
-	assert(rec.texts[1] == "a…")
-	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 10.0f32)
-	assert(rec.texts[2] == "…")
-	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "hidden", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 0.0f32)
-	assert(rec.texts.len() == 3u64)
-	assert(rw == 1u64)
-}
-
-priv fn tests_cursor_rects(rec: bloodbane.Recorder) -> u64 {
-	let n: u64 = 0u64
-	for i in 0..rec.rects.len() {
-		if std.f32.abs(rec.rects[i].w - bloodbane.CURSOR_WIDTH) < 0.01f32 {
-			n += 1u64
-		}
-	}
-	n
-}
-
-priv fn tests_cursor_x(rec: bloodbane.Recorder) -> f32 {
-	for i in 0..rec.rects.len() {
-		if std.f32.abs(rec.rects[i].w - bloodbane.CURSOR_WIDTH) < 0.01f32 {
-			return rec.rects[i].x
-		}
-	}
-	-1.0f32
-}
-
-test "field focus clears on a click outside and draws a blinking caret when focused" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 120.0f32, 28.0f32)
-	let style = bloodbane.FieldStyle { font_size: 16.0f32 }
-	let press_inside = bloodbane.tests_press(5.0f32, 5.0f32)
-	let m = bloodbane.Recorder {}
-	bloodbane.begin_frame(mut s, press_inside)
-	assert(bloodbane.field_update(mut s, m, press_inside, "fld", r, "Ada", style, true))
-	assert(bloodbane.State.is_field_focused(s, "fld"))
-	let released = bloodbane.tests_release(5.0f32, 5.0f32)
-	let _ = bloodbane.field_update(mut s, m, released, "fld", r, "Ada", style, true)
-	assert(!bloodbane.State.field_dragging(s, "fld"))
-	let rec = bloodbane.Recorder {}
-	bloodbane.field_paint(mut rec, s, "fld", r, "Ada", "(empty)", style)
-	assert(bloodbane.tests_cursor_rects(rec) == 1u64)
-	let cursor_x = bloodbane.tests_cursor_x(rec)
-	assert(cursor_x >= style.pad_x)
-	// Half a blink period each way: hidden, then visible again.
-	let step = bloodbane.FrameInput { dt: bloodbane.CURSOR_BLINK_HALF_SECONDS }
-	bloodbane.begin_frame(mut s, step)
-	let rec2 = bloodbane.Recorder {}
-	bloodbane.field_paint(mut rec2, s, "fld", r, "Ada", "(empty)", style)
-	assert(bloodbane.tests_cursor_rects(rec2) == 0u64)
-	bloodbane.begin_frame(mut s, step)
-	let rec3 = bloodbane.Recorder {}
-	bloodbane.field_paint(mut rec3, s, "fld", r, "Ada", "(empty)", style)
-	assert(bloodbane.tests_cursor_rects(rec3) == 1u64)
-	// Pointer press outside clears focus; a click elsewhere does not restore it.
-	let outside = bloodbane.tests_press(200.0f32, 200.0f32)
-	bloodbane.begin_frame(mut s, outside)
-	assert(!bloodbane.State.is_field_focused(s, "fld"))
-	assert(!bloodbane.field_update(mut s, m, outside, "fld", r, "Ada", style, true))
-	assert(!bloodbane.State.is_field_focused(s, "fld"))
-	let rec4 = bloodbane.Recorder {}
-	bloodbane.field_paint(mut rec4, s, "fld", r, "Ada", "(empty)", style)
-	assert(bloodbane.tests_cursor_rects(rec4) == 0u64)
-	// Pressing inside refocuses and shows the caret at the text start when empty.
-	let p2 = bloodbane.tests_press(5.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, p2)
-	assert(bloodbane.field_update(mut s, m, p2, "fld", r, "", style, true))
-	let rec5 = bloodbane.Recorder {}
-	bloodbane.field_paint(mut rec5, s, "fld", r, "", "(empty)", style)
-	assert(bloodbane.tests_cursor_rects(rec5) == 1u64)
-	assert(bloodbane.tests_cursor_x(rec5) == style.pad_x + 1.0f32)
-}
-
-test "button and field labels centre on their rect using the painter line offset" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(10.0f32, 20.0f32, 80.0f32, 40.0f32)
-	let style = bloodbane.ButtonStyle { font_size: 20.0f32 }
-	let rec = bloodbane.Recorder { center_ratio: 0.7f32 }
-	bloodbane.button_paint(mut rec, s, "b", r, "Go", style, bloodbane.ControlState {})
-	assert(rec.text_ys[0] == 20.0f32 + 20.0f32 - 14.0f32)
-	let field_style = bloodbane.FieldStyle { font_size: 20.0f32, pad_x: 8.0f32 }
-	let rec2 = bloodbane.Recorder { center_ratio: 0.7f32 }
-	bloodbane.field_paint(mut rec2, s, "f", r, "Ada", "(empty)", field_style)
-	assert(rec2.text_ys[0] == 20.0f32 + 20.0f32 - 14.0f32)
-}
-
-priv fn tests_luma(c: bloodbane.Color) -> f32 {
+priv fn bloodbane.prim_luma(c: bloodbane.Color) -> f32 {
 	0.2126f32 * std.f32.pow(c.r, 2.2f32)
 		+ 0.7152f32 * std.f32.pow(c.g, 2.2f32)
 		+ 0.0722f32 * std.f32.pow(c.b, 2.2f32)
 }
 
-test "active fill keeps readable contrast with light text" {
-	let style = bloodbane.ButtonStyle {}
-	let bg_luma = bloodbane.tests_luma(style.on_bg)
-	let text_luma = bloodbane.tests_luma(style.text)
-	assert(text_luma > bg_luma)
-	let contrast = (text_luma + 0.05f32) / (bg_luma + 0.05f32)
-	assert(contrast > 4.5f32)
+priv fn bloodbane.prim_contrast(a: bloodbane.Color, b: bloodbane.Color) -> f32 {
+	let la = bloodbane.prim_luma(a)
+	let lb = bloodbane.prim_luma(b)
+	let hi = if la > lb { la } else { lb }
+	let lo = if la > lb { lb } else { la }
+	(hi + 0.05f32) / (lo + 0.05f32)
 }
 
-test "theme factories share the accent across primary buttons, active toggles and focused fields" {
-	let theme = bloodbane.Theme.dark()
-	let primary = bloodbane.Theme.button(theme, bloodbane.ButtonKind.Primary)
-	let secondary = bloodbane.Theme.button(theme, bloodbane.ButtonKind.Secondary)
-	assert(primary.bg == theme.accent)
-	assert(primary.on_bg == theme.accent)
-	assert(secondary.bg == theme.control)
-	assert(secondary.on_bg == theme.accent)
-	assert(primary.text == theme.text)
-	assert(secondary.text == theme.text)
-	let field = bloodbane.Theme.field(theme)
-	assert(field.focus_bg == theme.accent)
-	assert(field.pad_x == theme.field_pad_x)
-	assert(field.text == theme.text)
-	assert(field.placeholder == theme.muted)
-	let sized = bloodbane.Theme.button_with(theme, bloodbane.ButtonKind.Primary, 24.0f32, 8.0f32)
-	assert(sized.font_size == 24.0f32)
-	assert(sized.radius == 8.0f32)
-	assert(sized.bg == theme.accent)
-}
-
-test "theme default active and primary fill keeps readable contrast with text" {
-	let theme = bloodbane.Theme.dark()
-	let bg_luma = bloodbane.tests_luma(theme.accent)
-	let text_luma = bloodbane.tests_luma(theme.text)
-	let contrast = (text_luma + 0.05f32) / (bg_luma + 0.05f32)
-	assert(contrast > 4.5f32)
-}
-
-test "click places the caret at the nearest boundary and collapsing selection" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 200.0f32, 28.0f32)
-	let st = bloodbane.FieldStyle { font_size: 16.0f32, pad_x: 12.0f32 }
-	let m = bloodbane.Recorder {}
-	let down = bloodbane.tests_press(44.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, down)
-	assert(bloodbane.field_update(mut s, m, down, "fld", r, "Ada", st, true))
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(2u64))
-	assert(bloodbane.State.field_selection(s, "fld") is .None)
-	// A click in the left padding clamps to index 0; beyond the text clamps to the end.
-	let left = bloodbane.tests_press(2.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, left)
-	let _ = bloodbane.field_update(mut s, m, left, "fld", r, "Ada", st, true)
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(0u64))
-	let right = bloodbane.tests_press(190.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, right)
-	let _ = bloodbane.field_update(mut s, m, right, "fld", r, "Ada", st, true)
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(3u64))
-}
-
-test "drag selects text in either direction, clamps outside, and paints the highlight" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 200.0f32, 28.0f32)
-	let st = bloodbane.FieldStyle { font_size: 16.0f32, pad_x: 12.0f32 }
-	let m = bloodbane.Recorder {}
-	let down = bloodbane.tests_press(44.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, down)
-	assert(bloodbane.field_update(mut s, m, down, "fld", r, "Ada", st, true))
-	// Drag left to the text start.
-	let _ = bloodbane.field_update(mut s, m, bloodbane.tests_drag(12.0f32, 5.0f32), "fld", r, "Ada", st, true)
-	assert(bloodbane.State.field_dragging(s, "fld"))
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(0u64))
-	assert(bloodbane.State.field_selection(s, "fld") == .Some((0u64, 2u64)))
-	// Drag far past the left edge clamps to 0; past the right edge clamps to the text length.
-	let _ = bloodbane.field_update(mut s, m, bloodbane.tests_drag(-80.0f32, 5.0f32), "fld", r, "Ada", st, true)
-	assert(bloodbane.State.field_selection(s, "fld") == .Some((0u64, 2u64)))
-	let _ = bloodbane.field_update(mut s, m, bloodbane.tests_drag(400.0f32, 5.0f32), "fld", r, "Ada", st, true)
-	assert(bloodbane.State.field_selection(s, "fld") == .Some((2u64, 3u64)))
-	// Selection highlight uses style.selection_bg behind the text.
-	let rec = bloodbane.Recorder {}
-	bloodbane.field_paint(mut rec, s, "fld", r, "Ada", "(empty)", st)
-	let saw_selection = false
-	for i in 0..rec.colors.len() {
-		let c = rec.colors[i]
-		if c.r == st.selection_bg.r && c.g == st.selection_bg.g && c.b == st.selection_bg.b && c.a == st.selection_bg.a {
-			saw_selection = true
-		}
-	}
-	assert(saw_selection)
-	// Releasing keeps the selection; a click collapses it at the click point.
-	let _ = bloodbane.field_update(mut s, m, bloodbane.tests_release(400.0f32, 5.0f32), "fld", r, "Ada", st, true)
-	assert(!bloodbane.State.field_dragging(s, "fld"))
-	assert(bloodbane.State.field_selection(s, "fld") == .Some((2u64, 3u64)))
-	let click = bloodbane.tests_press(28.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, click)
-	let _ = bloodbane.field_update(mut s, m, click, "fld", r, "Ada", st, true)
-	assert(bloodbane.State.field_selection(s, "fld") is .None)
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(1u64))
-	// Clicking outside clears focus and selection.
-	let outside = bloodbane.tests_press(400.0f32, 100.0f32)
-	bloodbane.begin_frame(mut s, outside)
-	let _ = bloodbane.field_update(mut s, m, outside, "fld", r, "Ada", st, true)
-	assert(!bloodbane.State.is_field_focused(s, "fld"))
-	assert(bloodbane.State.field_selection(s, "fld") is .None)
-}
-
-test "text_len counts codepoints for multibyte text" {
-	assert(bloodbane.text_len("héllo") == 5u64)
-	let r = bloodbane.Recorder {}
-	assert(bloodbane.TextLayout.caret_index_at(r, "héllo", 10.0f32, 25.0f32) == 3u64)
-}
-
-test "typing replaces a selection or inserts at the caret, respecting max_len" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 200.0f32, 28.0f32)
-	let st = bloodbane.FieldStyle { font_size: 16.0f32, pad_x: 12.0f32 }
-	let metrics = bloodbane.Recorder {}
-	// Click at index 2 of "Hello" (x = 12 + 2*16 = 44) and insert.
-	let down = bloodbane.tests_press(44.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, down)
-	let _ = bloodbane.field_update(mut s, metrics, down, "fld", r, "Hello", st, true)
-	let inserted = bloodbane.field_insert_text(mut s, "fld", "Hello", "X", 10u64)
-	assert(inserted == "HeXllo")
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(3u64))
-	assert(bloodbane.State.field_selection(s, "fld") is .None)
-	// Select "eXl" (indices 1..4 of "HeXllo") and replace with "i" -> "Hilo".
-	let p1 = bloodbane.tests_press(28.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, p1)
-	let _ = bloodbane.field_update(mut s, metrics, p1, "fld", r, inserted, st, true)
-	let _ = bloodbane.field_update(mut s, metrics, bloodbane.tests_drag(76.0f32, 5.0f32), "fld", r, inserted, st, true)
-	let replaced = bloodbane.field_insert_text(mut s, "fld", inserted, "i", 10u64)
-	assert(replaced == "Hilo")
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(2u64))
-	assert(bloodbane.State.field_selection(s, "fld") is .None)
-	// Select "ilo" (1..4 of "Hilo") and replace with a too-long insert capped by max_len 4.
-	let p2 = bloodbane.tests_press(28.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, p2)
-	let _ = bloodbane.field_update(mut s, metrics, p2, "fld", r, replaced, st, true)
-	let _ = bloodbane.field_update(mut s, metrics, bloodbane.tests_drag(76.0f32, 5.0f32), "fld", r, replaced, st, true)
-	let capped = bloodbane.field_insert_text(mut s, "fld", replaced, "ABCD", 4u64)
-	assert(capped == "HABC")
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(4u64))
-	// Inserting into an unfocused field is a no-op.
-	let other = bloodbane.field_insert_text(mut s, "other", "abc", "Z", 10u64)
-	assert(other == "abc")
-}
-
-test "backspace deletes the selection or the codepoint before the caret" {
-	let s = bloodbane.State.new()
-	let r = bloodbane.Rect.new(0.0f32, 0.0f32, 200.0f32, 28.0f32)
-	let st = bloodbane.FieldStyle { font_size: 16.0f32, pad_x: 12.0f32 }
-	let metrics = bloodbane.Recorder {}
-	let down = bloodbane.tests_press(60.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, down)
-	let _ = bloodbane.field_update(mut s, metrics, down, "fld", r, "héllo", st, true)
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(3u64))
-	let deleted = bloodbane.field_backspace(mut s, "fld", "héllo")
-	assert(deleted == "hélo")
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(2u64))
-	assert(bloodbane.State.field_selection(s, "fld") is .None)
-	// Select "él" (1..3 of "hélo") and backspace removes the whole selection.
-	let p3 = bloodbane.tests_press(28.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, p3)
-	let _ = bloodbane.field_update(mut s, metrics, p3, "fld", r, deleted, st, true)
-	let _ = bloodbane.field_update(mut s, metrics, bloodbane.tests_drag(60.0f32, 5.0f32), "fld", r, deleted, st, true)
-	let replaced = bloodbane.field_backspace(mut s, "fld", deleted)
-	assert(replaced == "ho")
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(1u64))
-	// At index 0 with no selection nothing changes; unfocused is a no-op.
-	let p0 = bloodbane.tests_press(12.0f32, 5.0f32)
-	bloodbane.begin_frame(mut s, p0)
-	let _ = bloodbane.field_update(mut s, metrics, p0, "fld", r, replaced, st, true)
-	assert(bloodbane.State.field_caret(s, "fld") == .Some(0u64))
-	let same = bloodbane.field_backspace(mut s, "fld", replaced)
-	assert(same == "ho")
-	let other = bloodbane.field_backspace(mut s, "other", "ho")
-	assert(other == "ho")
-}
-
-test "progress bar fills by clamped fraction and uses theme tokens" {
-	let theme = bloodbane.Theme.dark()
-	let style = bloodbane.Theme.progress_style(theme)
-	let r = bloodbane.Rect.new(10.0f32, 20.0f32, 200.0f32, 12.0f32)
-	let zero = bloodbane.Recorder {}
-	bloodbane.progress_bar(mut zero, r, 0.0f32, style)
-	assert(zero.rects.len() == 1u64)
-	assert(zero.colors[0] == theme.progress_track)
-	let half = bloodbane.Recorder {}
-	bloodbane.progress_bar(mut half, r, 0.5f32, style)
-	assert(half.rects.len() == 2u64)
-	assert(half.rects[1u64].w == 100.0f32)
-	assert(half.colors[1u64] == theme.progress_fill)
-	let full = bloodbane.Recorder {}
-	bloodbane.progress_bar(mut full, r, 3.0f32, style)
-	assert(full.rects.len() == 2u64)
-	assert(full.rects[1u64].w == 200.0f32)
-	let negative = bloodbane.Recorder {}
-	bloodbane.progress_bar(mut negative, r, -1.0f32, style)
-	assert(negative.rects.len() == 1u64)
-	let nan = bloodbane.Recorder {}
-	bloodbane.progress_bar(mut nan, r, std.f32.sqrt(-1.0f32), style)
-	assert(nan.rects.len() == 1u64)
-}
-
-test "colour helpers clamp and sanitise" {
+test "color helpers clamp and sanitize" {
 	let c = bloodbane.Color.rgba(0.2f32, 0.4f32, 0.6f32, 0.5f32)
 	assert(bloodbane.Color.with_alpha(c, 2.0f32).a == 1.0f32)
 	assert(bloodbane.Color.with_alpha(c, std.f32.sqrt(-1.0f32)).a == 0.0f32)
 	assert(bloodbane.Color.scale_alpha(c, 0.5f32).a == 0.25f32)
-	let m = bloodbane.Color.mix(bloodbane.Color.rgb(0.0f32, 0.0f32, 0.0f32), bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 0.25f32)
+	assert(bloodbane.Color.scale_alpha(c, 2.0f32).a == 0.5f32)
+	let black = bloodbane.Color.rgb(0.0f32, 0.0f32, 0.0f32)
+	let white = bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32)
+	let m = bloodbane.Color.mix(black, white, 0.25f32)
 	assert(m.r == 0.25f32)
+	assert(m.g == 0.25f32)
+	assert(m.b == 0.25f32)
+	assert(bloodbane.Color.mix(black, white, -1.0f32).r == 0.0f32)
+	assert(bloodbane.Color.mix(black, white, 2.0f32).r == 1.0f32)
+	assert(bloodbane.Color.mix(black, white, std.f32.sqrt(-1.0f32)).r == 0.0f32)
+	let clear = bloodbane.Color.clear()
+	assert(clear.a == 0.0f32)
+	assert(clear.r == 0.0f32 && clear.g == 0.0f32 && clear.b == 0.0f32)
+}
+
+test "anim retarget and step ease settle and ignore invalid input" {
+	let a = bloodbane.Anim.at(0.0f32)
+	assert(a.value == 0.0f32)
+	assert(a.from == 0.0f32)
+	assert(a.to == 0.0f32)
+	assert(!a.active)
+	a.retarget(1.0f32, 0.1f32)
+	assert(a.active)
+	assert(bloodbane.prim_near(a.step(0.05f32), 0.5f32))
+	// Retargeting an active animation to the same target does not restart it.
+	a.retarget(1.0f32, 0.1f32)
+	assert(a.active)
+	assert(bloodbane.prim_near(a.step(0.05f32), 1.0f32))
+	assert(!a.active)
+	assert(bloodbane.prim_near(a.step(0.05f32), 1.0f32))
+	// Reversing starts from the current value.
+	let b = bloodbane.Anim.at(0.0f32)
+	b.retarget(1.0f32, 0.1f32)
+	let _ = b.step(0.05f32)
+	b.retarget(0.0f32, 0.1f32)
+	assert(bloodbane.prim_near(b.step(0.05f32), 0.25f32))
+	// Immediate and non-finite durations snap to the target.
+	let c = bloodbane.Anim.at(0.25f32)
+	c.retarget(1.0f32, 0.0f32)
+	assert(c.value == 1.0f32 && !c.active)
+	c.retarget(0.0f32, -1.0f32)
+	assert(c.value == 0.0f32 && !c.active)
+	c.retarget(1.0f32, std.f32.sqrt(-1.0f32))
+	assert(c.value == 1.0f32 && !c.active)
+	// Non-finite targets are ignored.
+	let d = bloodbane.Anim.at(0.25f32)
+	d.retarget(std.f32.sqrt(-1.0f32), 0.1f32)
+	assert(d.value == 0.25f32 && d.to == 0.25f32 && !d.active)
+	// Invalid dt does not advance an active transition.
+	let e = bloodbane.Anim.at(0.0f32)
+	e.retarget(1.0f32, 0.1f32)
+	assert(bloodbane.prim_near(e.step(-1.0f32), 0.0f32))
+	assert(bloodbane.prim_near(e.step(0.0f32), 0.0f32))
+	assert(bloodbane.prim_near(e.step(std.f32.sqrt(-1.0f32)), 0.0f32))
+	assert(e.active)
+	assert(bloodbane.prim_near(e.step(0.1f32), 1.0f32))
+	assert(!e.active)
+	assert(bloodbane.Anim.at(std.f32.sqrt(-1.0f32)).value == 0.0f32)
+}
+
+test "text layout defaults handle codepoints caret x caret index and truncate" {
+	assert(text_len("") == 0u64)
+	assert(text_len("héllo") == 5u64)
+	assert(text_len("éé") == 2u64)
+	let m = bloodbane.PrimLayout {}
+	assert(bloodbane.prim_near(bloodbane.TextLayout.caret_x(m, "héllo", 13.0f32, 0u64), 0.0f32))
+	assert(bloodbane.prim_near(bloodbane.TextLayout.caret_x(m, "héllo", 13.0f32, 1u64), 10.0f32))
+	assert(bloodbane.prim_near(bloodbane.TextLayout.caret_x(m, "héllo", 13.0f32, 2u64), 20.0f32))
+	assert(bloodbane.prim_near(bloodbane.TextLayout.caret_x(m, "héllo", 13.0f32, 5u64), 50.0f32))
+	assert(bloodbane.prim_near(bloodbane.TextLayout.caret_x(m, "héllo", 13.0f32, 99u64), 50.0f32))
+	assert(bloodbane.prim_near(bloodbane.TextLayout.caret_x(m, "héllo", 0.0f32, 2u64), 0.0f32))
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 0.0f32) == 0u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 4.0f32) == 0u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 5.0f32) == 1u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 24.0f32) == 2u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 25.0f32) == 3u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 44.0f32) == 4u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 45.0f32) == 5u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, 500.0f32) == 5u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, -1.0f32) == 0u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "héllo", 13.0f32, std.f32.sqrt(-1.0f32)) == 0u64)
+	assert(bloodbane.TextLayout.caret_index_at(m, "", 13.0f32, 10.0f32) == 0u64)
+	// Truncation fits the widest prefix plus ellipsis within max_width.
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, 70.0f32) == "abcdef")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, 30.0f32) == "ab…")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, 35.0f32) == "ab…")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, 25.0f32) == "a…")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, 5.0f32) == "…")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, 0.0f32) == "…")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 0.0f32, 30.0f32) == "…")
+	assert(bloodbane.TextLayout.truncate(m, "abcdef", 13.0f32, std.f32.sqrt(-1.0f32)) == "…")
+}
+
+test "theme dark tokens are unchanged and keep readable contrast" {
+	let theme = bloodbane.Theme.dark()
+	assert(bloodbane.prim_color_near(
+		theme.background,
+		bloodbane.Color.rgba(0.035f32, 0.055f32, 0.048f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.panel,
+		bloodbane.Color.rgba(0.07f32, 0.10f32, 0.085f32, 0.98f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.overlay_panel,
+		bloodbane.Color.rgba(0.03f32, 0.05f32, 0.04f32, 0.86f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.control,
+		bloodbane.Color.rgba(0.14f32, 0.20f32, 0.16f32, 0.92f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.field,
+		bloodbane.Color.rgba(0.12f32, 0.17f32, 0.14f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.text,
+		bloodbane.Color.rgba(0.90f32, 0.95f32, 0.90f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.muted,
+		bloodbane.Color.rgba(0.52f32, 0.60f32, 0.54f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.accent,
+		bloodbane.Color.rgba(0.18f32, 0.34f32, 0.24f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.focus_ring,
+		bloodbane.Color.rgba(0.38f32, 0.62f32, 0.44f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.selection,
+		bloodbane.Color.rgba(0.24f32, 0.44f32, 0.33f32, 0.90f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.progress_track,
+		bloodbane.Color.rgba(0.12f32, 0.17f32, 0.14f32, 1.0f32),
+	))
+	assert(bloodbane.prim_color_near(
+		theme.progress_fill,
+		bloodbane.Color.rgba(0.38f32, 0.62f32, 0.44f32, 1.0f32),
+	))
+	assert(theme.radius == 6.0f32)
+	assert(theme.font_size == 13.0f32)
+	assert(theme.field_pad_x == 12.0f32)
+	assert(bloodbane.prim_luma(theme.text) > bloodbane.prim_luma(theme.accent))
+	assert(bloodbane.prim_contrast(theme.text, theme.accent) > 4.5f32)
+	assert(bloodbane.prim_contrast(theme.text, theme.control) > 4.5f32)
 }

@@ -33,9 +33,9 @@ mkdir -p "$OUT/raw" "$OUT/frames"
     fi
     cd "$ROOT/vendor/bloodshot"
     if [[ -n "$TIMEOUT_BIN" ]]; then
-        "$TIMEOUT_BIN" --kill-after=10s 900s ./scripts/bloodshot build bloodbane_demo
+        "$TIMEOUT_BIN" --kill-after=10s 900s ./scripts/bloodshot build libs/bloodbane_bloodshot_demo/bloodbane_demo.blood
     else
-        ./scripts/bloodshot build bloodbane_demo
+        ./scripts/bloodshot build libs/bloodbane_bloodshot_demo/bloodbane_demo.blood
     fi
 ) | tee "$OUT/build.log"
 

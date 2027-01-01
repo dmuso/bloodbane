@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Stage, build and capture the OrcBlood Bloodbane demo; validate state and frames; encode the README GIF.
+# Retained Blood 0.0.26 consumer: non-gating and expected to fail until the engine moves to Blood 0.0.29.
 # Runs inside `nix develop .#orc`.
 set -euo pipefail
 
