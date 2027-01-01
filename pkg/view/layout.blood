@@ -90,6 +90,7 @@ priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
 	metrics: M,
 	mut stats: bloodbane.UiStats,
 	bounds: Rect,
+	mut scratch: LayoutScratch,
 ) {
 	if !nodes[idx].measure_dirty {
 		return ()
@@ -97,14 +98,15 @@ priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
 	let child = nodes[idx].first_child
 	while child != NODE_NONE {
 		if nodes[child].measure_dirty {
-			layout_measure_node(mut nodes, child, metrics, mut stats, bounds)
+			layout_measure_node(mut nodes, child, metrics, mut stats, bounds, mut scratch)
 		}
 		child = nodes[child].next_sibling
 	}
 	let old_w = nodes[idx].intrinsic_w
 	let old_h = nodes[idx].intrinsic_h
 	stats.nodes_measured += 1u64
-	let (w, h) = intrinsic_box(nodes, idx, metrics, mut stats, bounds)
+	let wrap_main = layout_scratch_wrap_main(scratch, idx)
+	let (w, h) = intrinsic_box(nodes, idx, metrics, mut stats, bounds, wrap_main)
 	nodes[idx].intrinsic_w = w
 	nodes[idx].intrinsic_h = h
 	nodes[idx].measure_dirty = false
@@ -112,6 +114,62 @@ priv fn layout_measure_node<M: ?Discard + bloodbane.TextLayout>(
 		let parent = nodes[idx].parent
 		nodes[parent].arrange_dirty = true
 	}
+}
+
+/// Replies whether `idx` is a wrapping container node.
+priv fn layout_is_wrap_container(nodes: Vec<Node>, idx: u64) -> bool {
+	match nodes[idx].kind {
+		NodeKind.Root
+			| NodeKind.Column
+			| NodeKind.Row
+			| NodeKind.Panel { .. } => {
+			let style = flex_style_copy(nodes[idx].style)
+			style.wrap == bloodbane.Wrap.Wrap
+		},
+		_ => false,
+	}
+}
+
+/// Inner main-axis size the arranged border rect actually gives `idx`.
+priv fn layout_wrap_actual_main(nodes: Vec<Node>, idx: u64) -> f32 {
+	let style = flex_style_copy(nodes[idx].style)
+	let row = style.direction == FlowDirection.Row
+	let pad = style.padding
+	let rect = nodes[idx].rel_rect
+	if row {
+		nonneg(rect.w - pad.left - pad.right)
+	} else {
+		nonneg(rect.h - pad.top - pad.bottom)
+	}
+}
+
+/// Settles wrapping containers whose arranged inner main size disagrees with
+/// the main size their cached intrinsic cross size was measured against.
+/// Marks mismatched wraps self-dirty with their arranged main override and
+/// returns true when any wrap was marked. Containers not affected compare
+/// equal and remain clean. `layout_run` repeats this after remeasure/arrange up
+/// to a fixed bound so content-sized parents, wrap parents and flex-assigned
+/// main sizes converge without dirtying unrelated wrap branches.
+priv fn layout_settle_wraps<M: ?Discard + bloodbane.TextLayout>(
+	mut nodes: Vec<Node>,
+	bounds: Rect,
+	metrics: M,
+	mut scratch: LayoutScratch,
+) -> bool {
+	let changed = false
+	for idx in 0..nodes.len() {
+		if layout_is_wrap_container(nodes, idx) {
+			let actual = layout_wrap_actual_main(nodes, idx)
+			let probe = bloodbane.UiStats {}
+			let (cw, ch) = intrinsic_box(nodes, idx, metrics, mut probe, bounds, .Some(actual))
+			if cw != nodes[idx].intrinsic_w || ch != nodes[idx].intrinsic_h {
+				layout_scratch_set_wrap_main(mut scratch, idx, actual)
+				nodes[idx].self_dirty = true
+				changed = true
+			}
+		}
+	}
+	changed
 }
 
 /// Recursive arrange pass: solves children of dirty nodes only and descends
@@ -149,9 +207,12 @@ priv fn layout_arrange_node(
 /// change marks the root arrange-dirty only, so resize rearranges without
 /// remeasuring text. When `dirty_hint` is false and the root bounds are
 /// unchanged, this returns immediately without traversing the tree (`false`).
-/// Otherwise it runs dirty propagation, measurement and arrangement and returns
-/// `true`. All counters accumulate into `stats`; the caller resets `UiStats` at
-/// frame start.
+/// Otherwise it runs dirty propagation, measurement and arrangement, then a
+/// bounded settle pass that remeasures wrapping containers whose arranged inner
+/// main size differs from the size used for their cached intrinsic cross size.
+/// All counters accumulate into `stats`; the caller resets `UiStats` at frame
+/// start. `layout_passes` stays `0` or `1`; settle remeasurement/rearrangement
+/// work is included in the per-node counters.
 priv fn layout_run<M: ?Discard + bloodbane.TextLayout>(
 	mut nodes: Vec<Node>,
 	bounds: Rect,
@@ -175,14 +236,31 @@ priv fn layout_run<M: ?Discard + bloodbane.TextLayout>(
 		nodes[0u64].arrange_dirty = true
 	}
 	nodes[0u64].rel_rect = rect_new(0.0f32, 0.0f32, safe_w, safe_h)
+	layout_scratch_clear_wraps(mut scratch)
 	layout_mark_context_wrap(mut nodes, 0u64, width_changed, height_changed)
 	layout_propagate(mut nodes, 0u64)
 	if nodes[0u64].measure_dirty {
-		layout_measure_node(mut nodes, 0u64, metrics, mut stats, bounds)
+		layout_measure_node(mut nodes, 0u64, metrics, mut stats, bounds, mut scratch)
 	}
 	if nodes[0u64].arrange_dirty || nodes[0u64].has_dirty_subtree {
 		stats.layout_passes += 1u64
 		layout_arrange_node(mut nodes, 0u64, mut scratch, mut stats)
+	}
+	let iteration = 0u64
+	while iteration < 8u64 {
+		let changed = layout_settle_wraps(mut nodes, bounds, metrics, mut scratch)
+		if !changed {
+			break ()
+		}
+		if stats.layout_passes == 0u64 {
+			stats.layout_passes = 1u64
+		}
+		layout_propagate(mut nodes, 0u64)
+		if nodes[0u64].measure_dirty {
+			layout_measure_node(mut nodes, 0u64, metrics, mut stats, bounds, mut scratch)
+		}
+		layout_arrange_node(mut nodes, 0u64, mut scratch, mut stats)
+		iteration += 1u64
 	}
 	true
 }

@@ -257,18 +257,21 @@ Intrinsic sizes while a dimension is `Auto`:
 
 Wrapping containers (`wrap: .Wrap`) compute intrinsic cross size by breaking
 children into lines and summing each line's cross maximum plus line gaps. Line
-breaking uses the container's resolved main size: its effective `basis` when
-that is not `.Auto` (applied along the parent's main axis), otherwise its
+breaking uses the resolved-main rules: the container's effective `basis` when
+non-`.Auto` (applied along the parent's main axis), otherwise its
 `width`/`height`. Fixed values are clamped; percent values resolve against a
 definite ancestor or root bounds; an auto-stretched main size resolves to the
 parent's cross size; with no definite main size, the sum of child main sizes is
 used. Children's main sizes use fixed, percent, basis and intrinsic rules.
-**Limitation:** intrinsic cross size is derived from the declared or
-pre-redistribution main size (fixed, percent, basis or auto-stretched context).
-Once flex `grow`/`shrink` redistributes the main axis, later measures or resizes
-do not correct the intrinsic cross size for that redistribution; give a
-wrapping container a definite main size or stretched main context, or avoid
-`grow`/`shrink` on a wrapped axis.
+
+Wrapping containers settle intrinsic cross size against the inner main size
+actually assigned by arrangement. When the arranged main differs from the size
+used during measurement — for example `Percent` inside a content-sized parent,
+auto-stretch inside a wrap parent, or flex `grow`/`shrink` redistribution —
+layout remeasures just that wrap with the arranged main size and re-runs
+measure/arrange for affected ancestors, bounded to a fixed number of settle
+rounds. Wraps whose arranged main matches their measurement, and unrelated wrap
+branches, are not remeasured.
 
 A widget whose width and height are both fixed ignores its text for layout:
 changing a fixed-size field's value or a fixed-size button's label keeps the
@@ -336,8 +339,11 @@ Each invocation returns one message pushed in FIFO order.
   visit emits at most one edited-text `FieldEvent`, only if the value changed.
   Accepted edits collapse the selection and reset the caret blink. Insertions
   rejected by `max_len` are a no-op: no event is emitted and the text,
-  selection, caret, anchor, blink phase and dragging state stay unchanged.
-  Unfocused or disabled fields ignore `typed` and `backspace`.
+  selection, caret, anchor, blink phase and dragging state stay unchanged. A
+  typed paste with no backspace on a collapsed field already at `max_len` is
+  rejected before loading the codepoint edit scratch, so it allocates nothing
+  even on the first edit attempt. Unfocused or disabled fields ignore `typed`
+  and `backspace`.
 - **Selection/caret/focus snapshots lag one frame.** Click/drag/focus/blur
   state changes are scheduled after the view pass and reported on the next
   frame's visit. Pointer click places the caret; dragging selects either
@@ -440,8 +446,13 @@ dirty-only layout:
   and fixed-size text edits (field value, button label) perform zero layout:
   `layout_passes`, `nodes_measured`, `nodes_arranged` and `text_measures` stay
   `0`. A root resize marks the root for arrangement without remeasuring text,
-  and refreshes wrapping containers whose effective main size depends on parent
-  or root bounds so their intrinsic cross size is updated.
+  and refreshes wrapping containers whose effective main-size context changed.
+  Content-dependent wrap main contexts are settled after arrangement: only
+  wraps whose arranged inner main differs from their measured main size are
+  remeasured, in bounded settle rounds, and untouched wraps/unrelated branches
+  stay clean. Settle measurement, arrangement and text work is counted in
+  `nodes_measured`, `nodes_arranged` and `text_measures`; `layout_passes`
+  remains `0` or `1`.
 - **Cached intrinsic measurements.** Each node caches its measured intrinsic
   size (`intrinsic_w`/`intrinsic_h`); clean text nodes are not remeasured and
   incur no `text_width` calls during layout. Empty auto-sized labels keep line
@@ -484,17 +495,21 @@ dirty-only layout:
   — including labels, buttons and fields backed by heap-allocated (>23-byte) app
   strings and truncated label/field rendering. Payload strings, fit strings and
   caret/selection caches are retained across steady frames; paint performs no
-  per-frame text clone, truncation, `text_width` or caret remeasurement. A
-  pending focus/caret/selection/blur/click state report or an actual text edit
-  clones the field value once to emit an owned `FieldEvent`, so frames that
-  emit field events are outside the steady-state zero-allocation budget;
-  rejected `max_len` insertions emit no event and remain inside it. Node arenas,
-  builder frame stack, match scratch/index, message queue, layout scratch and
-  field edit scratch keep capacity. `@budget` helpers enforce zero-allocation
-  clean-frame and clean-layout budgets in the runtime and layout suites,
-  covering heap-backed truncated widgets, focused idle/blink/hover/press frames
-  and rejected `max_len` typing (after settling pending reports); field editing
-  reuses retained scratch state.
+  per-frame text clone, truncation, `text_width` or caret remeasurement. Field
+  editing reuses retained scratch buffers: a rejected max-length paste on a
+  full collapsed field skips loading the codepoint scratch and allocates
+  nothing, including the first edit attempt on an idle-warmed `Ui`. Pending
+  focus/caret/selection/blur/click `FieldEvent` state reports and actual
+  accepted edits that change the value clone the field value once to emit an
+  owned `FieldEvent`, so frames that emit field events are the allocation
+  boundary and lie outside this budget; rejected `max_len` insertions emit no
+  event and stay inside it.
+  Node arenas, builder frame stack, match scratch/index, message queue, layout
+  scratch and field edit scratch keep capacity. `@budget` helpers enforce
+  zero-allocation clean-frame and clean-layout budgets in the runtime and
+  layout suites, covering heap-backed truncated widgets, focused
+  idle/blink/hover/press frames and rejected `max_len` pastes (including the
+  first edit attempt on an idle-warmed `Ui`, after settling pending reports).
 - **Counters for proof.** `UiStats` records node reuse/creation, layout work
   (`layout_passes`, `nodes_measured`, `nodes_arranged`, `text_measures`),
   pre-view hit-test node visits (`hit_visits`) and emitted messages
@@ -701,16 +716,18 @@ in this README are pipeline outputs; `make e2e` refreshes the block between the
   large reorder matching, node reuse and cached hit-visit counters, clean-frame
   layout skipping, cached truncation/caret refresh on text/size/epoch changes,
   zero-allocation frame budgets (including heap-backed and truncated widgets,
-  focused idle/blink/hover/press frames and rejected `max_len` typing), and
-  widget/panel/progress paint geometry, colours, alignment and truncation.
+  focused idle/blink/hover/press frames and rejected `max_len` pastes including
+  the first edit attempt on an idle-warmed `Ui`), and widget/panel/progress
+  paint geometry, colours, alignment and truncation.
 - `tests/layout_tests.blood` — flex layout and intrinsic sizing (including
-  wrapped row and column cross sizes and empty auto-label line height) against
-  a full-recompute oracle, heap-backed text measurement, dirty-path/counter
-  assertions (clean-frame traversal skip, zero layout on animation-only,
-  identical rebuild and fixed-size text-edit frames), root resize,
-  `metrics_epoch`/empty-auto-label/theme font-size invalidation, tag reorder
-  identity, duplicate-tag determinism, NaN/negative sanitization, differential
-  style/structure/resize matrices and the zero-allocation clean-layout budget.
+  wrapped row and column cross sizes, basis and context settle behaviour, and
+  empty auto-label line height) against a full-recompute oracle, heap-backed
+  text measurement, dirty-path/counter assertions (clean-frame traversal skip,
+  zero layout on animation-only, identical rebuild and fixed-size text-edit
+  frames), root resize, `metrics_epoch`/empty-auto-label/theme font-size
+  invalidation, tag reorder identity, duplicate-tag determinism, NaN/negative
+  sanitization, differential style/structure/resize matrices and the
+  zero-allocation clean-layout budget.
 - `demos/shared/demo_tests.blood` — the complete scripted demo timeline,
   disabled-control/blur/selection behaviour and paint output.
 

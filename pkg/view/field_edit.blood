@@ -9,8 +9,8 @@ namespace bloodbane
 /// Reusable scratch buffers for field text edits. Keeping them on `Ui` avoids
 /// per-edit buffer allocation once warmed up.
 priv struct FieldEditScratch {
-	pub cps: Vec<u32> = []
-	pub out: Vec<u32> = []
+	pub cps: Vec<std.text.Char> = []
+	pub out: Vec<std.text.Char> = []
 	pub out_text: str = ""
 }
 
@@ -22,15 +22,11 @@ priv struct FieldEditResult {
 	pub changed: bool = false
 }
 
-priv fn field_edit_cp(ch: u32) -> u32 {
-	ch
-}
-
 /// Loads `text` into the scratch codepoint buffer, reusing its capacity.
 priv fn field_edit_load(mut scratch: FieldEditScratch, text: str) {
 	scratch.cps.clear()
 	for ch in text.chars() {
-		scratch.cps.push(field_edit_cp(ch))
+		scratch.cps.push(ch)
 	}
 }
 
@@ -85,7 +81,7 @@ priv fn field_edit_insert_cp(
 		let old = scratch.cps[i]
 		scratch.out.push(old)
 	}
-	scratch.out.push(cp)
+	scratch.out.push(std.text.Char(cp))
 	for i in end..total {
 		let old = scratch.cps[i]
 		scratch.out.push(old)

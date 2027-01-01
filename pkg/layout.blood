@@ -37,10 +37,44 @@ priv struct FlexLine {
 priv struct LayoutScratch {
 	pub items: Vec<FlexItem> = []
 	pub lines: Vec<FlexLine> = []
+	pub wrap_idx: Vec<u64> = []
+	pub wrap_main: Vec<f32> = []
 }
 
 priv fn layout_scratch_new() -> LayoutScratch {
 	LayoutScratch {}
+}
+
+/// Clears per-run wrap main-size overrides while keeping buffer capacity.
+priv fn layout_scratch_clear_wraps(mut scratch: LayoutScratch) {
+	scratch.wrap_idx.clear()
+	scratch.wrap_main.clear()
+}
+
+/// Looks up the arranged inner main size assumed for wrapping node `idx`.
+priv fn layout_scratch_wrap_main(scratch: LayoutScratch, idx: u64) -> Option<f32> {
+	let found: Option<f32> = .None
+	for i in 0..scratch.wrap_idx.len() {
+		if scratch.wrap_idx[i] == idx {
+			found = .Some(scratch.wrap_main[i])
+			break ()
+		}
+	}
+	found
+}
+
+/// Records the arranged inner main size used to remeasure wrapping node `idx`.
+priv fn layout_scratch_set_wrap_main(mut scratch: LayoutScratch, idx: u64, main: f32) {
+	let i = 0u64
+	while i < scratch.wrap_idx.len() {
+		if scratch.wrap_idx[i] == idx {
+			scratch.wrap_main[i] = main
+			return ()
+		}
+		i += 1u64
+	}
+	scratch.wrap_idx.push(idx)
+	scratch.wrap_main.push(main)
 }
 
 priv fn nonneg(v: f32) -> f32 {
@@ -368,16 +402,17 @@ priv fn text_width_counted<M: ?Discard + bloodbane.TextLayout>(
 /// `max(line_height, 24)`. Progress bars have zero intrinsic size. Containers
 /// recursively sum child intrinsic sizes with basis, min/max, margins, padding
 /// and gap; wrapping containers break children into lines using their resolved
-/// definite main size and sum line cross maxima plus line gaps. Text is only
-/// measured when width or height is auto; fixed-both widgets keep empty measure
-/// inputs. Wrapped containers whose main size is resolved by flex grow/shrink
-/// after measurement are not re-measured in the same pass.
+/// definite main size, an explicit `wrap_main` override during settling, or
+/// their main-content sum, and sum line cross maxima plus line gaps. Text is
+/// only measured when width or height is auto; fixed-both widgets keep empty
+/// measure inputs.
 priv fn intrinsic_box<M: ?Discard + bloodbane.TextLayout>(
 	nodes: Vec<Node>,
 	idx: u64,
 	metrics: M,
 	mut stats: bloodbane.UiStats,
 	bounds: Rect,
+	wrap_main: Option<f32>,
 ) -> (f32, f32) {
 	let style = flex_style_copy(nodes[idx].style)
 	let row = style.direction == FlowDirection.Row
@@ -421,12 +456,15 @@ priv fn intrinsic_box<M: ?Discard + bloodbane.TextLayout>(
 				let wrap = style.wrap == bloodbane.Wrap.Wrap
 				if wrap {
 					let padding_main = axis_padding(style, row)
-					let inner_main = match definite_inner_axis(nodes, idx, row, bounds) {
-						.Some(v) => v,
-						.None => {
-							let candidate = nonneg(main_sum + padding_main)
-							let resolved = clamp_box(candidate, main_min(style, row), main_max(style, row))
-							nonneg(resolved - padding_main)
+					let inner_main = match wrap_main {
+						.Some(v) => nonneg(v),
+						.None => match definite_inner_axis(nodes, idx, row, bounds) {
+							.Some(v) => v,
+							.None => {
+								let candidate = nonneg(main_sum + padding_main)
+								let resolved = clamp_box(candidate, main_min(style, row), main_max(style, row))
+								nonneg(resolved - padding_main)
+							},
 						},
 					}
 					let total_cross = 0.0f32

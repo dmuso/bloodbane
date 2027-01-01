@@ -2885,15 +2885,12 @@ test "rejected max_len typing fits zero allocation budget" {
 	ui.advance(bloodbane.rt_click(60.0f32, 12.0f32), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
 	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
 	ui.advance(bloodbane.rt_empty(), metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
-	let typed = bloodbane.rt_heap_text("this typed paste is long", " and must be rejected")
-	let input = bloodbane.UiInput {
-		pointer_x: 1000.0f32,
-		pointer_y: 1000.0f32,
-		typed: typed.clone(),
-	}
+	// Short inline paste: the long field value would allocate the codepoint
+	// scratch if loaded, but the max_len early check must skip it.
+	let input = bloodbane.rt_type("rejected paste")
 	let events_before = app.events.len()
-	ui.advance(input, metrics, mut app, bloodbane.rt_maxlen_budget_view, bloodbane.rt_update)
-	assert(app.events.len() == events_before)
+	// This is the UI's first edit attempt: the rejected paste itself must fit the
+	// zero-allocation budget without any prior unbudgeted edit warming scratch.
 	bloodbane.rt_budget_maxlen_frame(mut ui, input, mut app, metrics)
 	assert(app.events.len() == events_before)
 	assert(bloodbane.rt_no_layout(bloodbane.Ui.stats(ui)))

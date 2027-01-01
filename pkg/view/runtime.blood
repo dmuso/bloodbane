@@ -1042,7 +1042,15 @@ priv fn runtime_field_visit<M: std.Storable>(
 	}
 	let typed_present = !ui.input.typed.is_empty()
 	let bs_count = ui.input.backspace
-	if focused && (typed_present || bs_count > 0u64) {
+	// A collapsed caret at max_len cannot accept a typed paste; skip loading the
+	// value into scratch so a rejected paste allocates nothing on a fresh field.
+	let skip_full_reject = focused
+		&& typed_present
+		&& bs_count == 0u64
+		&& max_len > 0u64
+		&& ui.next[idx].state.caret == ui.next[idx].state.anchor
+		&& runtime_field_value_len(ui.next, idx) >= max_len
+	if focused && (typed_present || bs_count > 0u64) && !skip_full_reject {
 		match ui.next[idx].kind {
 			NodeKind.Field { value, .. } => {
 				field_edit_load(mut ui.edit_scratch, value)
