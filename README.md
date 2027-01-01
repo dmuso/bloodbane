@@ -4,9 +4,40 @@ An immediate-mode UI toolkit for games written in [Blood](https://blood-lang.org
 
 Bloodbane is a small, renderer-agnostic library that gives Blood game engines a
 consistent set of controls: panels, labels, buttons, toggles, single-line text
-fields, progress bars and dt-driven transitions. It has no dependencies beyond
-Blood's `std`, no wall clock, and no hidden globals, so the same input sequence
-always produces the same state and the same pixels.
+fields, progress bars and smooth transitions driven by caller-supplied elapsed
+time. It has no dependencies beyond Blood's `std`, no wall clock, and no hidden
+globals, so the same input sequence always produces the same state and the same
+pixels.
+
+## Engine demos
+
+<!-- BEGIN:DEMOS -->
+### Bloody
+
+![Bloody demo: Bloodbane controls in the Bloody engine](docs/media/bloody-demo.gif)
+
+Bloodbane controls rendered through Bloody's 2D `Draw2D` renderer.
+
+### OrcBlood
+
+![OrcBlood demo: Bloodbane controls in the OrcBlood engine](docs/media/orcblood-demo.gif)
+
+Bloodbane controls rendered through OrcBlood's headless runner.
+
+### Bloodshot
+
+![Bloodshot demo: Bloodbane controls in the Bloodshot engine](docs/media/bloodshot-demo.gif)
+
+Bloodbane controls rendered through Bloodshot's 2D stage.
+<!-- END:DEMOS -->
+
+All three engines render the same `demos/shared` timeline: panel, labels
+with left/center/right alignment and fitted truncation, primary/secondary
+buttons, disabled button, active toggle, focus ring, fields with placeholder,
+typing, caret blink, blur and drag selection, progress bar, pulse animation and
+theme tokens. The runners also assert the scripted end state (`save=1`,
+`cancel=1`, `disabled=0`, `sound=on`, `name=Bloodbane`, `filter=panel`,
+selection/blur/placeholder/caret seen, progress 100%, `checks=passed`).
 
 ## Project goals
 
@@ -26,12 +57,12 @@ always produces the same state and the same pixels.
   Primary buttons, active toggles and focused fields share the accent fill.
 - **Executable documentation.** `demos/shared` exercises every component
   on a scripted 72-frame timeline. Each engine renders the same timeline in
-  `make e2e`; the captured GIFs below are generated from those runs and the
+  `make e2e`; the captured GIFs at the top are generated from those runs and the
   README demo section is refreshed automatically by the pipeline.
 
 ## Quick start
 
-Bloodbane is a root Blood package named `bloodbane` (`caps: []`, `deps: []`). Demo code is self-contained under `demos/`: `demos/shared` is the engine-neutral screen and scripted timeline; each `demos/<engine>/` holds that engine's adapter and runner. Bloody's packages are members of the root workspace; OrcBlood and Bloodshot sources are staged into gitignored `vendor/<engine>/` because those engines own their project layout and build commands.
+Bloodbane is a root Blood package named `bloodbane` (`caps: []`, `deps: []`).
 Consume it from another workspace as a member, `.Path`, or pinned `.Git`
 dependency. A minimal screen:
 
@@ -126,6 +157,12 @@ See `demos/shared/demo.blood` for a complete screen using every component.
 
 ## Working in this repository
 
+Demo code is self-contained under `demos/`: `demos/shared` is the engine-neutral
+screen and scripted timeline; each `demos/<engine>/` holds that engine's adapter
+and runner. Bloody's packages are members of the root workspace; OrcBlood and
+Bloodshot sources are staged into gitignored `vendor/<engine>/` because those
+engines own their project layout and build commands.
+
 ```
 .
 ├── package.blood             # bloodbane library manifest (root package, deps: [])
@@ -181,7 +218,7 @@ engine-pinned toolchain under `~/.local/share/orc-blood` (override with
 make test       # Bloodbane + demos/shared unit tests (blood test)
 make check      # blood check + blood lint on library, demo, adapters
 make lint       # blood lint over src/, tests/ and demo packages
-make e2e   # capture Bloody + OrcBlood + Bloodshot demos, validate frames, encode GIFs, update README
+make e2e        # capture all engine demos, validate frames, encode GIFs, update README
 ```
 
 Individual engine captures: `make e2e-bloody`, `make e2e-orcblood`,
@@ -189,36 +226,6 @@ Individual engine captures: `make e2e-bloody`, `make e2e-orcblood`,
 under gitignored `target/` and `vendor/`. The `docs/media/*-demo.gif` files and
 the demo block in this README are pipeline outputs; `make e2e` refreshes
 the README automatically between the `BEGIN:DEMOS` / `END:DEMOS` markers.
-
-## Engine demos
-
-<!-- BEGIN:DEMOS -->
-### Bloody
-
-![Bloody demo: Bloodbane controls in the Bloody engine](docs/media/bloody-demo.gif)
-
-Bloodbane controls rendered through Bloody's 2D `Draw2D` renderer.
-
-### OrcBlood
-
-![OrcBlood demo: Bloodbane controls in the OrcBlood engine](docs/media/orcblood-demo.gif)
-
-Bloodbane controls rendered through OrcBlood's headless runner.
-
-### Bloodshot
-
-![Bloodshot demo: Bloodbane controls in the Bloodshot engine](docs/media/bloodshot-demo.gif)
-
-Bloodbane controls rendered through Bloodshot's 2D stage.
-<!-- END:DEMOS -->
-
-All three engines render the same `demos/shared` timeline: panel, labels
-with left/center/right alignment and fitted truncation, primary/secondary
-buttons, disabled button, active toggle, focus ring, fields with placeholder,
-typing, caret blink, blur and drag selection, progress bar, pulse animation and
-theme tokens. The runners also assert the scripted end state (`save=1`,
-`cancel=1`, `disabled=0`, `sound=on`, `name=Bloodbane`, `filter=panel`,
-selection/blur/placeholder/caret seen, progress 100%, `checks=passed`).
 
 ## Using Bloodbane in an engine or game
 
