@@ -51,7 +51,7 @@ pub fn bloodbane.button_update(
 
 /// Draws a button from the state recorded by `button_update`. `active` uses the style's `on_bg`
 /// fill (a toggle that is on); `focused` draws the focus ring.
-pub fn bloodbane.button_paint<P: bloodbane.Painter>(
+pub fn bloodbane.button_paint<P: bloodbane.Painter + bloodbane.TextLayout>(
 	mut p: P,
 	s: bloodbane.State,
 	key: str,
@@ -82,9 +82,8 @@ pub fn bloodbane.button_paint<P: bloodbane.Painter>(
 	}
 	bloodbane.Painter.rect(mut p, rect.x, rect.y, rect.w, rect.h, style.radius, fill_alpha)
 	let ink = style.text.scale_alpha(alpha_scale)
-	let ty = rect.y + rect.h * 0.5f32 - bloodbane.Painter.text_center_offset(p, style.font_size)
-	bloodbane.Painter.text(
-		mut p,
-		rect.x + rect.w * 0.5f32, ty, style.font_size, bloodbane.ALIGN_CENTER, label, ink,
-	)
+	let ty = rect.y + rect.h * 0.5f32 - bloodbane.TextLayout.text_center_offset(p, style.font_size)
+	let text_w = bloodbane.TextLayout.text_width(p, label, style.font_size)
+	let tx = rect.x + (rect.w - text_w) * 0.5f32
+	bloodbane.Painter.text(mut p, tx, ty, style.font_size, label, ink)
 }

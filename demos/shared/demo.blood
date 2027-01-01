@@ -472,7 +472,7 @@ pub fn bloodbane_demo.demo_summary(demo: bloodbane_demo.Demo) -> str {
 }
 
 /// Paints the complete Bloodbane component demo into any Bloodbane painter.
-pub fn bloodbane_demo.demo_paint<P: bloodbane.Painter>(
+pub fn bloodbane_demo.demo_paint<P: bloodbane.Painter + bloodbane.TextLayout>(
 	mut painter: P,
 	demo: bloodbane_demo.Demo,
 ) {

@@ -1,40 +1,43 @@
 namespace bloodbane
 
-/// Horizontal text alignment passed to `bloodbane.Painter.text`.
+/// Horizontal text alignment passed to `bloodbane.label_aligned`.
 pub const bloodbane.ALIGN_LEFT: u32 = 0u32
 pub const bloodbane.ALIGN_CENTER: u32 = 1u32
 pub const bloodbane.ALIGN_RIGHT: u32 = 2u32
 
-/// Text measurement and caret geometry implemented by the application's font stack.
+/// Font measurements implemented by the application's font stack.
 ///
-/// Indices are Unicode codepoint indices into `text` (0 is before the first character, `text_len`
-/// is after the last). `field_update` takes any `TextLayout` so pointer hit-testing works without
-/// a drawing surface; `Painter` also provides these methods for painting.
+/// `text_width` and `text_center_offset` are the only font primitives an engine
+/// must provide. Caret geometry (`caret_x`, `caret_index_at`) and truncation
+/// (`truncate`) are default methods owned by Bloodbane, built from `text_width`
+/// and Unicode codepoint helpers.
 pub trait bloodbane.TextLayout {
-	fn text_width(p: Self, text: str, size: f32) -> f32
-	fn text_center_offset(p: Self, size: f32) -> f32
-	/// x offset from the text origin of the caret at `index` (clamped to the text length).
-	fn caret_x(p: Self, text: str, size: f32, index: u64) -> f32
-	/// Caret index nearest to `x` (offset from the text origin, clamped to the text width).
-	fn caret_index_at(p: Self, text: str, size: f32, x: f32) -> u64
-}
-
-/// Drawing surface implemented by the application's renderer.
-///
-/// `x`, `y`, `w`, `h`, `radius` and `size` are logical units. `text` draws with `(x, y)` at the
-/// top-left of the text line and `align` one of the `bloodbane.ALIGN_*` constants.
-pub trait bloodbane.Painter {
-	fn rect(mut p: Self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color)
-	fn text(mut p: Self, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color)
 	/// Width of `text` at `size` in logical units.
 	fn text_width(p: Self, text: str, size: f32) -> f32
-	/// `text` shortened to fit `max_width` at `size`, adding an ellipsis when truncated.
-	fn truncate(p: Self, text: str, size: f32, max_width: f32) -> str
 	/// Distance from `text`'s top-left `y` to the vertical centre of its line box at `size`.
 	/// Controls use it to centre labels vertically inside their rect.
 	fn text_center_offset(p: Self, size: f32) -> f32
 	/// x offset from the text origin of the caret at `index` (clamped to the text length).
-	fn caret_x(p: Self, text: str, size: f32, index: u64) -> f32
+	fn caret_x(p: Self, text: str, size: f32, index: u64) -> f32 {
+		text_caret_x(p, text, size, index)
+	}
 	/// Caret index nearest to `x` (offset from the text origin, clamped to the text width).
-	fn caret_index_at(p: Self, text: str, size: f32, x: f32) -> u64
+	fn caret_index_at(p: Self, text: str, size: f32, x: f32) -> u64 {
+		text_caret_index_at(p, text, size, x)
+	}
+	/// `text` shortened to fit `max_width` at `size`, adding an ellipsis when truncated.
+	fn truncate(p: Self, text: str, size: f32, max_width: f32) -> str {
+		truncate_text(p, text, size, max_width)
+	}
+}
+
+/// Drawing surface implemented by the application's renderer.
+///
+/// `x`, `y`, `w`, `h`, `radius` and `size` are logical units. `text` draws a
+/// left-aligned line with `(x, y)` at the top-left of the text line. Text
+/// alignment, truncation, centring, selection and caret geometry are handled
+/// by Bloodbane through `TextLayout`.
+pub trait bloodbane.Painter {
+	fn rect(mut p: Self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: bloodbane.Color)
+	fn text(mut p: Self, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color)
 }

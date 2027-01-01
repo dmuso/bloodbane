@@ -16,21 +16,6 @@ impl bloodbane.TextLayout for bloodbane.Recorder {
 	fn text_center_offset(p: bloodbane.Recorder, size: f32) -> f32 {
 		size * p.center_ratio
 	}
-	fn caret_x(p: bloodbane.Recorder, text: str, size: f32, index: u64) -> f32 {
-		let _ = p
-		let total = bloodbane.text_len(text)
-		let i = if index > total { total } else { index }
-		i.to_f32() * size
-	}
-	fn caret_index_at(p: bloodbane.Recorder, text: str, size: f32, x: f32) -> u64 {
-		let _ = p
-		if !x.is_finite() || !(x > 0.0f32) || !(size > 0.0f32) {
-			return 0u64
-		}
-		let total = bloodbane.text_len(text)
-		let idx = std.f32.round(x / size).to_u64()
-		if idx > total { total } else { idx }
-	}
 }
 
 impl bloodbane.Painter for bloodbane.Recorder {
@@ -39,31 +24,12 @@ impl bloodbane.Painter for bloodbane.Recorder {
 		p.rects.push(bloodbane.Rect.new(x, y, w, h))
 		p.colors.push(color)
 	}
-	fn text(mut p: bloodbane.Recorder, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
+	fn text(mut p: bloodbane.Recorder, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
 		let _ = x
 		let _ = size
-		let _ = align
 		let _ = color
 		p.texts.push(text.clone())
 		p.text_ys.push(y)
-	}
-	fn text_width(p: bloodbane.Recorder, text: str, size: f32) -> f32 {
-		bloodbane.TextLayout.text_width(p, text, size)
-	}
-	fn truncate(p: bloodbane.Recorder, text: str, size: f32, max_width: f32) -> str {
-		let _ = p
-		let _ = size
-		if max_width < 20.0f32 { return "…" }
-		text.clone()
-	}
-	fn text_center_offset(p: bloodbane.Recorder, size: f32) -> f32 {
-		bloodbane.TextLayout.text_center_offset(p, size)
-	}
-	fn caret_x(p: bloodbane.Recorder, text: str, size: f32, index: u64) -> f32 {
-		bloodbane.TextLayout.caret_x(p, text, size, index)
-	}
-	fn caret_index_at(p: bloodbane.Recorder, text: str, size: f32, x: f32) -> u64 {
-		bloodbane.TextLayout.caret_index_at(p, text, size, x)
 	}
 }
 
@@ -186,6 +152,7 @@ test "toggle paint uses the active fill and field shows placeholder then text" {
 		focus_bg: bloodbane.Color.rgb(0.2f32, 0.3f32, 0.2f32),
 		text: bloodbane.Color.rgb(0.9f32, 0.9f32, 0.9f32),
 		placeholder: bloodbane.Color.rgb(0.5f32, 0.5f32, 0.5f32),
+		font_size: 12.0f32,
 	}
 	let empty = bloodbane.Recorder {}
 	bloodbane.field_paint(mut empty, s, "fld", r, "", "(empty)", field_style)
@@ -220,13 +187,15 @@ test "panels and fitted labels route through the painter" {
 	let r = bloodbane.Rect.new(2.0f32, 3.0f32, 50.0f32, 0.0f32)
 	bloodbane.panel(mut rec, r, 8.0f32, bloodbane.Color.rgb(0.1f32, 0.2f32, 0.3f32))
 	assert(rec.rects.len() == 1u64)
-	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 30.0f32)
+	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 300.0f32)
 	assert(rec.texts.len() == 1u64)
 	assert(rec.texts[0] == "a long status line")
+	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 30.0f32)
+	assert(rec.texts[1] == "a…")
 	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "a long status line", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 10.0f32)
-	assert(rec.texts[1] == "…")
+	assert(rec.texts[2] == "…")
 	bloodbane.label_fitted(mut rec, 2.0f32, 3.0f32, 12.0f32, "hidden", bloodbane.Color.rgb(1.0f32, 1.0f32, 1.0f32), 0.0f32)
-	assert(rec.texts.len() == 2u64)
+	assert(rec.texts.len() == 3u64)
 	assert(rw == 1u64)
 }
 

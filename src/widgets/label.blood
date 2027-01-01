@@ -11,11 +11,11 @@ pub fn bloodbane.label<P: bloodbane.Painter>(
 	text: str,
 	color: bloodbane.Color,
 ) {
-	bloodbane.Painter.text(mut p, x, y, size, bloodbane.ALIGN_LEFT, text, color)
+	bloodbane.Painter.text(mut p, x, y, size, text, color)
 }
 
 /// Draws a text line aligned to `x` with one of the `bloodbane.ALIGN_*` constants.
-pub fn bloodbane.label_aligned<P: bloodbane.Painter>(
+pub fn bloodbane.label_aligned<P: bloodbane.Painter + bloodbane.TextLayout>(
 	mut p: P,
 	x: f32,
 	y: f32,
@@ -24,11 +24,16 @@ pub fn bloodbane.label_aligned<P: bloodbane.Painter>(
 	text: str,
 	color: bloodbane.Color,
 ) {
-	bloodbane.Painter.text(mut p, x, y, size, align, text, color)
+	let mut_x = x
+	if align == bloodbane.ALIGN_CENTER || align == bloodbane.ALIGN_RIGHT {
+		let width = bloodbane.TextLayout.text_width(p, text, size)
+		mut_x = if align == bloodbane.ALIGN_CENTER { x - width * 0.5f32 } else { x - width }
+	}
+	bloodbane.Painter.text(mut p, mut_x, y, size, text, color)
 }
 
 /// Draws a left-aligned text line shortened to fit `max_width` with an ellipsis.
-pub fn bloodbane.label_fitted<P: bloodbane.Painter>(
+pub fn bloodbane.label_fitted<P: bloodbane.Painter + bloodbane.TextLayout>(
 	mut p: P,
 	x: f32,
 	y: f32,
@@ -40,6 +45,6 @@ pub fn bloodbane.label_fitted<P: bloodbane.Painter>(
 	if !(max_width > 0.0f32) || !max_width.is_finite() {
 		return ()
 	}
-	let fitted = bloodbane.Painter.truncate(p, text, size, max_width)
-	bloodbane.Painter.text(mut p, x, y, size, bloodbane.ALIGN_LEFT, fitted, color)
+	let fitted = bloodbane.TextLayout.truncate(p, text, size, max_width)
+	bloodbane.Painter.text(mut p, x, y, size, fitted, color)
 }

@@ -14,21 +14,6 @@ impl bloodbane.TextLayout for bloodbane_demo.TestMetrics {
 		let _ = p
 		size * 0.5f32
 	}
-	fn caret_x(p: bloodbane_demo.TestMetrics, text: str, size: f32, index: u64) -> f32 {
-		let _ = size
-		let total = bloodbane.text_len(text)
-		let clamped = if index > total { total } else { index }
-		clamped.to_f32() * p.char_w
-	}
-	fn caret_index_at(p: bloodbane_demo.TestMetrics, text: str, size: f32, x: f32) -> u64 {
-		let _ = size
-		if !x.is_finite() || !(x > 0.0f32) {
-			return 0u64
-		}
-		let total = bloodbane.text_len(text)
-		let idx = std.f32.round(x / p.char_w).to_u64()
-		if idx > total { total } else { idx }
-	}
 }
 
 priv struct bloodbane_demo.TestRecorder {
@@ -46,21 +31,6 @@ impl bloodbane.TextLayout for bloodbane_demo.TestRecorder {
 		let _ = p
 		size * 0.5f32
 	}
-	fn caret_x(p: bloodbane_demo.TestRecorder, text: str, size: f32, index: u64) -> f32 {
-		let _ = p
-		let total = bloodbane.text_len(text)
-		let clamped = if index > total { total } else { index }
-		clamped.to_f32() * size * 0.55f32
-	}
-	fn caret_index_at(p: bloodbane_demo.TestRecorder, text: str, size: f32, x: f32) -> u64 {
-		let _ = p
-		if !x.is_finite() || !(x > 0.0f32) || !(size > 0.0f32) {
-			return 0u64
-		}
-		let total = bloodbane.text_len(text)
-		let idx = std.f32.round(x / (size * 0.55f32)).to_u64()
-		if idx > total { total } else { idx }
-	}
 }
 
 impl bloodbane.Painter for bloodbane_demo.TestRecorder {
@@ -69,31 +39,12 @@ impl bloodbane.Painter for bloodbane_demo.TestRecorder {
 		p.rects.push(bloodbane.Rect.new(x, y, w, h))
 		p.colors.push(color)
 	}
-	fn text(mut p: bloodbane_demo.TestRecorder, x: f32, y: f32, size: f32, align: u32, text: str, color: bloodbane.Color) {
+	fn text(mut p: bloodbane_demo.TestRecorder, x: f32, y: f32, size: f32, text: str, color: bloodbane.Color) {
 		let _ = x
 		let _ = y
 		let _ = size
-		let _ = align
 		let _ = color
 		p.texts.push(text.clone())
-	}
-	fn text_width(p: bloodbane_demo.TestRecorder, text: str, size: f32) -> f32 {
-		bloodbane.TextLayout.text_width(p, text, size)
-	}
-	fn truncate(p: bloodbane_demo.TestRecorder, text: str, size: f32, max_width: f32) -> str {
-		if bloodbane.TextLayout.text_width(p, text, size) <= max_width {
-			return text.clone()
-		}
-		"…"
-	}
-	fn text_center_offset(p: bloodbane_demo.TestRecorder, size: f32) -> f32 {
-		bloodbane.TextLayout.text_center_offset(p, size)
-	}
-	fn caret_x(p: bloodbane_demo.TestRecorder, text: str, size: f32, index: u64) -> f32 {
-		bloodbane.TextLayout.caret_x(p, text, size, index)
-	}
-	fn caret_index_at(p: bloodbane_demo.TestRecorder, text: str, size: f32, x: f32) -> u64 {
-		bloodbane.TextLayout.caret_index_at(p, text, size, x)
 	}
 }
 

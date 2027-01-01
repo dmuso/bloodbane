@@ -147,11 +147,16 @@ See `demos/shared/demo.blood` for a complete screen using every component.
   hard-code style colours per screen. Control geometry (vertical label
   centring, field padding, focus ring, opacity, tints) belongs to Bloodbane and
   uses `Painter.text_center_offset` for the font line box.
-- **Painter and text metrics.** `bloodbane.Painter` provides `rect`, `text`
-  (top-left `x, y`, `size`, `align`), `text_width`, `truncate`,
-  `text_center_offset`, `caret_x`, `caret_index_at`. `bloodbane.TextLayout`
-  provides the same text/caret methods without drawing, so `field_update` needs
-  only measurements. `bloodbane.Color` is straight-alpha with `rgb`, `rgba`,
+- **Painter and text metrics.** Adapters implement two small interfaces:
+  `bloodbane.Painter` with `rect` and left-aligned `text` drawing primitives,
+  and `bloodbane.TextLayout` with the two font primitives `text_width` and
+  `text_center_offset`. Bloodbane owns all higher-level text layout built on
+  those primitives: alignment (`label_aligned`), truncation (`truncate`),
+  caret x/index (`caret_x`, `caret_index_at`), selection hit-testing, control
+  label centring and fitted labels. `TextLayout.caret_x`, `caret_index_at` and
+  `truncate` are default methods and should not be overridden by adapters.
+  `field_update` takes any `TextLayout`, so pointer hit-testing needs no
+  drawing surface. `bloodbane.Color` is straight-alpha with `rgb`, `rgba`,
   `clear`, `with_alpha`, `scale_alpha`, `mix`. `bloodbane.Rect` has `new` and
   `contains`.
 
@@ -233,12 +238,13 @@ the README automatically between the `BEGIN:DEMOS` / `END:DEMOS` markers.
 1. Add the package as a workspace member or dependency:
    `Dep { name: "bloodbane" }` (workspace member), `Dep { name: "bloodbane",
    source: .Path { path: "../bloodbane" } }`, or a pinned `.Git` dependency.
-2. Implement `bloodbane.TextLayout` for the font stack (`text_width`,
-   `text_center_offset`, `caret_x`, `caret_index_at`).
-3. Implement `bloodbane.Painter` for the draw stack (`rect`, `text`,
-   `text_width`, `truncate`, `text_center_offset`, `caret_x`,
-   `caret_index_at`). Keep renderer types out of Bloodbane; put them in the
-   adapter package.
+2. Implement `bloodbane.TextLayout` for the font stack: only `text_width` and
+   `text_center_offset` are required; `caret_x`, `caret_index_at` and
+   `truncate` are Bloodbane defaults built from them.
+3. Implement `bloodbane.Painter` for the draw stack: only `rect` and
+   left-aligned `text` draw calls. Keep renderer types and font measurement in
+   the adapter package; alignment, truncation, centring, caret placement and
+   selection geometry stay in Bloodbane.
 4. Keep authoritative game state out of UI code. Build per-frame
    `bloodbane.FrameInput` from your engine's pointer/elapsed time, call
    `begin_frame`, then `*_update`, then `*_paint` with matching stable keys.

@@ -298,7 +298,7 @@ pub fn bloodbane.field_update<M: bloodbane.TextLayout>(
 /// `placeholder`; both are truncated to the field's inner width. Focus comes from
 /// `begin_frame`/`field_update`/`focus_field`; a focused field draws its selection highlight
 /// and a blinking caret at its caret index (solid while dragging).
-pub fn bloodbane.field_paint<P: bloodbane.Painter>(
+pub fn bloodbane.field_paint<P: bloodbane.Painter + bloodbane.TextLayout>(
 	mut p: P,
 	s: bloodbane.State,
 	key: str,
@@ -344,13 +344,13 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 		return ()
 	}
 	let inner_left = rect.x + style.pad_x
-	let line_offset = bloodbane.Painter.text_center_offset(p, style.font_size)
+	let line_offset = bloodbane.TextLayout.text_center_offset(p, style.font_size)
 	let ty = rect.y + rect.h * 0.5f32 - line_offset
 	if focused && anchor != caret {
 		let start = if anchor < caret { anchor } else { caret }
 		let end = if anchor < caret { caret } else { anchor }
-		let sx0 = bloodbane.Painter.caret_x(p, text, style.font_size, start)
-		let sx1 = bloodbane.Painter.caret_x(p, text, style.font_size, end)
+		let sx0 = bloodbane.TextLayout.caret_x(p, text, style.font_size, start)
+		let sx1 = bloodbane.TextLayout.caret_x(p, text, style.font_size, end)
 		if sx0 < 0.0f32 { sx0 = 0.0f32 }
 		if sx1 < 0.0f32 { sx1 = 0.0f32 }
 		if sx0 > inner_w { sx0 = inner_w }
@@ -367,13 +367,10 @@ pub fn bloodbane.field_paint<P: bloodbane.Painter>(
 			)
 		}
 	}
-	let fitted = bloodbane.Painter.truncate(p, shown, style.font_size, inner_w)
-	bloodbane.Painter.text(
-		mut p,
-		inner_left, ty, style.font_size, bloodbane.ALIGN_LEFT, fitted, ink,
-	)
+	let fitted = bloodbane.TextLayout.truncate(p, shown, style.font_size, inner_w)
+	bloodbane.Painter.text(mut p, inner_left, ty, style.font_size, fitted, ink)
 	if focused && (s.cursor_visible || dragging) {
-		let cx_off = bloodbane.Painter.caret_x(p, text, style.font_size, caret)
+		let cx_off = bloodbane.TextLayout.caret_x(p, text, style.font_size, caret)
 		let cx = inner_left + cx_off + 1.0f32
 		let max_x = rect.x + rect.w - style.pad_x - bloodbane.CURSOR_WIDTH
 		if cx > max_x {
