@@ -1,0 +1,90 @@
+namespace bloodbane
+
+// Button update/paint.
+
+/// Updates button interaction state and returns true when the button was activated this frame.
+///
+/// A pointer click activates on release inside the button after a press inside it. `activate`
+/// activates the button directly (keyboard activation, already gated by the caller on focus).
+/// Disabled buttons never activate and their hover/press visuals settle back to rest.
+pub fn bloodbane.button_update(
+	mut s: bloodbane.State,
+	input: bloodbane.FrameInput,
+	key: str,
+	rect: bloodbane.Rect,
+	state: bloodbane.ControlState,
+) -> bool {
+	let id = bloodbane.id(key)
+	let row = row_for(mut s, id)
+	let r = s.rows[row]
+	let hovered = state.enabled && rect.contains(input.pointer_x, input.pointer_y)
+	let clicked = false
+	if !state.enabled {
+		r.hovered = false
+		r.pressed = false
+	} else {
+		r.hovered = hovered
+		if input.pointer_pressed && hovered {
+			r.pressed = true
+		}
+		if input.pointer_released {
+			if r.pressed && hovered {
+				clicked = true
+			}
+			r.pressed = false
+		} else if !input.pointer_down {
+			r.pressed = false
+		}
+		if state.activate {
+			clicked = true
+		}
+	}
+	let hover_target = if r.hovered { 1.0f32 } else { 0.0f32 }
+	let press_target = if r.pressed { 1.0f32 } else { 0.0f32 }
+	r.hover.retarget(hover_target, HOVER_SECONDS)
+	r.press.retarget(press_target, PRESS_SECONDS)
+	let _ = r.hover.step(input.dt)
+	let _ = r.press.step(input.dt)
+	s.rows[row] = r
+	clicked
+}
+
+/// Draws a button from the state recorded by `button_update`. `active` uses the style's `on_bg`
+/// fill (a toggle that is on); `focused` draws the focus ring.
+pub fn bloodbane.button_paint<P: bloodbane.Painter>(
+	mut p: P,
+	s: bloodbane.State,
+	key: str,
+	rect: bloodbane.Rect,
+	label: str,
+	style: bloodbane.ButtonStyle,
+	state: bloodbane.ControlState,
+) {
+	let id = bloodbane.id(key)
+	let hover_t = hover_value(s, id)
+	let press_t = press_value(s, id)
+	let base = if state.active { style.on_bg } else { style.bg }
+	let hover_col = bloodbane.Color.mix(base, style.text, bloodbane.HOVER_MIX)
+	let press_col = bloodbane.Color.mix(base, style.text, bloodbane.PRESS_MIX)
+	let fill = bloodbane.Color.mix(base, hover_col, hover_t)
+	fill = bloodbane.Color.mix(fill, press_col, press_t)
+	let alpha_scale = if style.disabled { bloodbane.DISABLED_OPACITY } else { style.opacity }
+	let fill_alpha = fill.scale_alpha(alpha_scale)
+	if state.focused && style.focus_ring.a > 0.0f32 {
+		let ring = style.focus_ring.scale_alpha(alpha_scale)
+		let w = bloodbane.FOCUS_RING
+		bloodbane.Painter.rect(
+			mut p,
+			rect.x - w, rect.y - w, rect.w + w * 2.0f32, rect.h + w * 2.0f32,
+			style.radius + w,
+			ring,
+		)
+	}
+	bloodbane.Painter.rect(mut p, rect.x, rect.y, rect.w, rect.h, style.radius, fill_alpha)
+	let ink = style.text.scale_alpha(alpha_scale)
+	let ty = rect.y + rect.h * 0.5f32 - bloodbane.Painter.text_center_offset(p, style.font_size)
+	bloodbane.Painter.text(
+		mut p,
+		rect.x + rect.w * 0.5f32, ty, style.font_size, bloodbane.ALIGN_CENTER, label, ink,
+	)
+}

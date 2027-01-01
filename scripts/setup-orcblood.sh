@@ -28,7 +28,7 @@ mkdir -p \
 cp "$ROOT/demos/orcblood/game/"*.blood "$STAGE/game/"
 cp "$ROOT/demos/orcblood/game/package.blood" "$STAGE/game/package.blood"
 cp "$ROOT/package.blood" "$STAGE/libs/bloodbane/package.blood"
-cp "$ROOT/src/"*.blood "$STAGE/libs/bloodbane/src/"
+cp -R "$ROOT/src/." "$STAGE/libs/bloodbane/src/"
 cp "$ROOT/demos/shared/package.blood" "$STAGE/libs/bloodbane_demo/package.blood"
 cp "$ROOT/demos/shared/demo.blood" "$STAGE/libs/bloodbane_demo/demo.blood"
 cp "$ROOT/demos/orcblood/adapter/package.blood" "$STAGE/libs/bloodbane_orcblood/package.blood"

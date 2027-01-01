@@ -30,7 +30,7 @@ mkdir -p \
     "$STAGE/src/examples/studies"
 
 cp "$ROOT/package.blood" "$STAGE/libs/bloodbane/package.blood"
-cp "$ROOT/src/"*.blood "$STAGE/libs/bloodbane/src/"
+cp -R "$ROOT/src/." "$STAGE/libs/bloodbane/src/"
 cp "$ROOT/demos/shared/package.blood" "$STAGE/libs/bloodbane_demo/package.blood"
 cp "$ROOT/demos/shared/demo.blood" "$STAGE/libs/bloodbane_demo/demo.blood"
 cp "$ROOT/demos/bloodshot/adapter.blood" "$STAGE/src/examples/studies/bloodbane_adapter.blood"
