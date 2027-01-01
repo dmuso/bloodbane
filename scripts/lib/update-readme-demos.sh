@@ -34,7 +34,7 @@ for slug, label, note in engines:
 
 block = (
     "<!-- BEGIN:DEMOS -->\n"
-    + ("\n".join(sections) if sections else "_No demo captures yet. Run `make test-e2e`._\n")
+    + ("\n".join(sections) if sections else "_No demo captures yet. Run `make e2e`._\n")
     + "<!-- END:DEMOS -->"
 )
 

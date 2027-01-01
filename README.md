@@ -26,7 +26,7 @@ always produces the same state and the same pixels.
   Primary buttons, active toggles and focused fields share the accent fill.
 - **Executable documentation.** `demos/shared` exercises every component
   on a scripted 72-frame timeline. Each engine renders the same timeline in
-  `make test-e2e`; the captured GIFs below are generated from those runs and the
+  `make e2e`; the captured GIFs below are generated from those runs and the
   README demo section is refreshed automatically by the pipeline.
 
 ## Quick start
@@ -150,7 +150,7 @@ See `demos/shared/demo.blood` for a complete screen using every component.
 ├── docs/media/               # generated animated GIFs committed for README display
 ├── flake.nix / flake.lock    # pinned Blood 0.0.29, Bloody, OrcBlood, Bloodshot, wgpu-native
 ├── workspace.blood           # member list + toolchain pin
-└── Makefile                  # test / check / lint / test-e2e entry points
+└── Makefile                  # test / check / lint / e2e entry points
 ```
 
 ### Nix toolchain and engine versions
@@ -181,13 +181,13 @@ engine-pinned toolchain under `~/.local/share/orc-blood` (override with
 make test       # Bloodbane + demos/shared unit tests (blood test)
 make check      # blood check + blood lint on library, demo, adapters
 make lint       # blood lint over src/, tests/ and demo packages
-make test-e2e   # capture Bloody + OrcBlood + Bloodshot demos, validate frames, encode GIFs, update README
+make e2e   # capture Bloody + OrcBlood + Bloodshot demos, validate frames, encode GIFs, update README
 ```
 
-Individual engine captures: `make bloody-e2e`, `make orcblood-e2e`,
-`make bloodshot-e2e`. Generated frames, videos, logs and staged engines stay
+Individual engine captures: `make e2e-bloody`, `make e2e-orcblood`,
+`make e2e-bloodshot`. Generated frames, videos, logs and staged engines stay
 under gitignored `target/` and `vendor/`. The `docs/media/*-demo.gif` files and
-the demo block in this README are pipeline outputs; `make test-e2e` refreshes
+the demo block in this README are pipeline outputs; `make e2e` refreshes
 the README automatically between the `BEGIN:DEMOS` / `END:DEMOS` markers.
 
 ## Engine demos
@@ -256,12 +256,12 @@ Reference adapters:
 - Library code stays in `src/` with tests in `tests/` (helpers in `*_tests.blood`
   are preferred); demo timeline and UI composition live in `demos/shared`.
   New widgets must appear in the demo and be exercised by `make test` and
-  `make test-e2e`.
+  `make e2e`.
 - No wall clock, no hidden globals, no per-frame state rebuild; step animations
   from `FrameInput.dt`. Keep keys stable and match `*_update`/`*_paint` keys.
 - Follow Blood 0.0.29 formatting: tabs, `//` comments, one statement per line,
   no semicolons, `namespace bloodbane` in every library file, full-path public
-  APIs. Run `make check` and `make test`; run `make test-e2e` after adapter,
+  APIs. Run `make check` and `make test`; run `make e2e` after adapter,
   demo or engine changes so the GIFs and README stay current.
 - Do not hand-edit `vendor/`, `target/`, or `docs/media/*.gif`; change source
   and re-run the pipeline.
@@ -279,4 +279,4 @@ editing, truncation, theme factories, contrast, progress bars, colour helpers
 disabled-control/blur/selection behaviour and paint output
 (`demos/shared/demo_tests.blood`). End-to-end tests drive real engine
 renderers headlessly and validate both runtime assertions and captured frames
-(`make test-e2e`).
+(`make e2e`).

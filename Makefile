@@ -10,7 +10,7 @@ UNIT_TEST_PACKAGES := bloodbane demos/shared
 CHECK_PACKAGES := bloodbane demos/shared demos/bloody/adapter demos/bloody/runner
 LINT_PATHS := src tests demos/shared demos/bloody/adapter demos/bloody/runner
 
-.PHONY: help fetch test check lint bloody-e2e orcblood-e2e bloodshot-e2e test-e2e e2e
+.PHONY: help fetch test check lint e2e e2e-bloody e2e-orcblood e2e-bloodshot
 
 help:
 	@printf '%s\n' 'Bloodbane immediate-mode UI workspace commands:'
@@ -20,11 +20,10 @@ help:
 		'test' 'Run Bloodbane and shared demo unit tests (Blood 0.0.29)' \
 		'check' 'Typecheck and lint the library, adapters, and demo runner' \
 		'lint' 'Lint the library, tests, and demo packages' \
-		'bloody-e2e' 'Capture and verify the Bloody demo' \
-		'orcblood-e2e' 'Capture and verify the OrcBlood demo' \
-		'bloodshot-e2e' 'Capture and verify the Bloodshot demo' \
-		'test-e2e' 'Capture and verify all demos; refresh README GIFs' \
-		'e2e' 'Alias for test-e2e'
+		'e2e' 'Capture and verify all demos; refresh README GIFs' \
+		'e2e-bloody' 'Capture and verify the Bloody demo' \
+		'e2e-orcblood' 'Capture and verify the OrcBlood demo' \
+		'e2e-bloodshot' 'Capture and verify the Bloodshot demo'
 
 fetch:
 	$(BLOODY) 'blood pkg lock && blood pkg fetch'
@@ -38,16 +37,14 @@ check:
 lint:
 	$(BLOODY) 'blood lint $(LINT_PATHS)'
 
-bloody-e2e:
-	$(BLOODY) 'scripts/e2e-bloody.sh'
-
-orcblood-e2e:
-	$(ORC) 'scripts/e2e-orcblood.sh'
-
-bloodshot-e2e:
-	$(BLOODSHOT) 'scripts/e2e-bloodshot.sh'
-
-test-e2e: bloody-e2e orcblood-e2e bloodshot-e2e
+e2e: e2e-bloody e2e-orcblood e2e-bloodshot
 	$(BLOODY) 'scripts/lib/update-readme-demos.sh'
 
-e2e: test-e2e
+e2e-bloody:
+	$(BLOODY) 'scripts/e2e-bloody.sh'
+
+e2e-orcblood:
+	$(ORC) 'scripts/e2e-orcblood.sh'
+
+e2e-bloodshot:
+	$(BLOODSHOT) 'scripts/e2e-bloodshot.sh'
