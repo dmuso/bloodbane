@@ -143,7 +143,10 @@ See `demos/shared/demo.blood` for a complete screen using every component.
 │       ├── package.blood     # staging boundary marker
 │       ├── adapter.blood     # Bloodshot Stage adapter
 │       └── bloodbane_demo.blood # Bloodshot film runner
-├── scripts/                  # vendor setup, e2e validation, GIF encoding, README update
+├── scripts/
+│   ├── setup-<engine>.sh     # stage each engine's pinned inputs into vendor/
+│   ├── e2e-<engine>.sh       # build/capture/verify one engine and encode its GIF
+│   └── lib/                  # shared frame check, GIF encoder, README updater
 ├── docs/media/               # generated animated GIFs committed for README display
 ├── flake.nix / flake.lock    # pinned Blood 0.0.29, Bloody, OrcBlood, Bloodshot, wgpu-native
 ├── workspace.blood           # member list + toolchain pin

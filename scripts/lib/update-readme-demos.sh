@@ -2,7 +2,7 @@
 # Rewrite the README demo block from the animated GIFs present in docs/media.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 README="$ROOT/README.md"
 MEDIA="$ROOT/docs/media"
 

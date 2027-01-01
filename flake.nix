@@ -138,7 +138,7 @@
           bloodyShell = pkgs.mkShell {
             packages = commonPackages ++ linuxGraphics;
             shellHook = commonEnv + ''
-              ./scripts/setup-vendor.sh
+              ./scripts/setup-bloody.sh
             '';
           };
           orcShell = pkgs.mkShell {
