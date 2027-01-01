@@ -10,22 +10,21 @@ UNIT_TEST_PACKAGES := bloodbane demos/shared
 CHECK_PACKAGES := bloodbane demos/shared demos/bloody/adapter demos/bloody/runner
 LINT_PATHS := src tests demos/shared demos/bloody/adapter demos/bloody/runner
 
-.PHONY: help fetch test check lint bloody-build bloody-e2e orcblood-e2e bloodshot-e2e test-e2e e2e
+.PHONY: help fetch test check lint bloody-e2e orcblood-e2e bloodshot-e2e test-e2e e2e
 
 help:
-	@printf '%s\n' \
-		'Bloodbane immediate-mode UI workspace commands:' \
-		'  make help          Show this command list' \
-		'  make fetch         Refresh package.lock and fetch pinned Blood packages' \
-		'  make test          Run Bloodbane + shared demo unit tests (Blood 0.0.29)' \
-		'  make check         Typecheck and lint the library, adapters and demo runner' \
-		'  make lint          Run blood lint over the library, tests and demo packages' \
-		'  make bloody-build  Build the Bloody demo runner' \
-		'  make bloody-e2e    Capture and verify the Bloody demo only' \
-		'  make orcblood-e2e  Stage, capture and verify the OrcBlood demo only' \
-		'  make bloodshot-e2e Stage, build, capture and verify the Bloodshot demo only' \
-		'  make test-e2e      Capture all engine demos, verify them and refresh README GIFs' \
-		'  make e2e           Alias for test-e2e'
+	@printf '%s\n' 'Bloodbane immediate-mode UI workspace commands:'
+	@printf '  make %-15s %s\n' \
+		'help' 'Show this command list' \
+		'fetch' 'Refresh package.lock and fetch pinned Blood packages' \
+		'test' 'Run Bloodbane and shared demo unit tests (Blood 0.0.29)' \
+		'check' 'Typecheck and lint the library, adapters, and demo runner' \
+		'lint' 'Lint the library, tests, and demo packages' \
+		'bloody-e2e' 'Capture and verify the Bloody demo' \
+		'orcblood-e2e' 'Capture and verify the OrcBlood demo' \
+		'bloodshot-e2e' 'Capture and verify the Bloodshot demo' \
+		'test-e2e' 'Capture and verify all demos; refresh README GIFs' \
+		'e2e' 'Alias for test-e2e'
 
 fetch:
 	$(BLOODY) 'blood pkg lock && blood pkg fetch'
@@ -38,9 +37,6 @@ check:
 
 lint:
 	$(BLOODY) 'blood lint $(LINT_PATHS)'
-
-bloody-build:
-	$(BLOODY) 'mkdir -p target/bloody && blood build bloodbane_bloody_demo.main -o target/bloody/bloodbane_bloody_demo'
 
 bloody-e2e:
 	$(BLOODY) 'scripts/e2e-bloody.sh'
