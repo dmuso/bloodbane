@@ -170,11 +170,44 @@ priv fn axis_margin(style: FlexStyle, width_axis: bool) -> f32 {
 	}
 }
 
+/// True when a node's `basis` applies along its own `width_axis` dimension:
+/// basis overrides main-axis size relative to the parent's flow direction.
+priv fn basis_applies_on_axis(nodes: Vec<Node>, idx: u64, width_axis: bool) -> bool {
+	let parent = nodes[idx].parent
+	if parent == NODE_NONE {
+		return false
+	}
+	let parent_style = flex_style_copy(nodes[parent].style)
+	let parent_row = parent_style.direction == FlowDirection.Row
+	if width_axis { parent_row } else { !parent_row }
+}
+
+/// Resolves the dimension that dictates a node's size along `width_axis`:
+/// non-`Auto` `basis` when it applies along the parent's main axis, otherwise
+/// the node's own width/height.
+priv fn effective_axis_dimension(
+	nodes: Vec<Node>,
+	idx: u64,
+	width_axis: bool,
+) -> bloodbane.Dimension {
+	let style = flex_style_copy(nodes[idx].style)
+	let own = if width_axis { style.width } else { style.height }
+	if basis_applies_on_axis(nodes, idx, width_axis) {
+		match style.basis {
+			bloodbane.Dimension.Auto => own,
+			_ => style.basis,
+		}
+	} else {
+		own
+	}
+}
+
 /// Resolves a node's definite content-box size along one axis from its own
-/// style and ancestor chain plus root `bounds`. Returns `.None` when the axis is
-/// content-sized and not stretched by a parent, so callers fall back to
-/// intrinsic max-content sizing. Used to size wrapping containers before line
-/// breaking so their intrinsic cross size matches arrangement.
+/// style, `basis` when it applies along the parent's main axis, and ancestor
+/// chain plus root `bounds`. Returns `.None` when the axis is content-sized and
+/// not stretched by a parent, so callers fall back to intrinsic max-content
+/// sizing. Used to size wrapping containers before line breaking so their
+/// intrinsic cross size matches arrangement.
 priv fn definite_inner_axis(
 	nodes: Vec<Node>,
 	idx: u64,
@@ -190,7 +223,7 @@ priv fn definite_inner_axis(
 		return .Some(nonneg(outer - axis_padding(root_style, width_axis)))
 	}
 	let style = flex_style_copy(nodes[idx].style)
-	let dim = if width_axis { style.width } else { style.height }
+	let dim = effective_axis_dimension(nodes, idx, width_axis)
 	let min_v = main_min(style, width_axis)
 	let max_v = main_max(style, width_axis)
 	let pad = axis_padding(style, width_axis)
@@ -241,16 +274,66 @@ priv fn definite_inner_axis(
 	}
 }
 
-/// True when a wrapping container's resolved main size depends on its parent
-/// or root bounds (Auto or Percent main), so ancestor changes must remeasure it.
-priv fn node_wrap_main_context(style: FlexStyle) -> bool {
+/// True when a wrapping container's effective main dimension (non-`Auto`
+/// basis on the parent's main axis, otherwise width/height) depends on its
+/// parent or root bounds (Auto or Percent main), so ancestor changes must
+/// remeasure it.
+priv fn node_wrap_main_context(nodes: Vec<Node>, idx: u64) -> bool {
+	let style = flex_style_copy(nodes[idx].style)
 	if style.wrap != bloodbane.Wrap.Wrap {
 		return false
 	}
-	let main_dim = if style.direction == FlowDirection.Row { style.width } else { style.height }
+	let width_axis = style.direction == FlowDirection.Row
+	let main_dim = effective_axis_dimension(nodes, idx, width_axis)
 	match main_dim {
 		bloodbane.Dimension.Fixed(_) => false,
 		_ => true,
+	}
+}
+
+/// True when the definite main-axis context of `idx` may have changed: an
+/// ancestor along the resolved size chain has dirty layout inputs, or the
+/// root bounds changed along this axis and the chain resolves from root.
+priv fn wrap_context_changed(
+	nodes: Vec<Node>,
+	idx: u64,
+	width_axis: bool,
+	root_axis_changed: bool,
+) -> bool {
+	if idx == 0u64 {
+		return root_axis_changed
+	}
+	if nodes[idx].self_dirty {
+		return true
+	}
+	let parent = nodes[idx].parent
+	if parent == NODE_NONE {
+		return false
+	}
+	let style = flex_style_copy(nodes[idx].style)
+	let dim = effective_axis_dimension(nodes, idx, width_axis)
+	match dim {
+		bloodbane.Dimension.Fixed(_) => false,
+		bloodbane.Dimension.Percent(_) => wrap_context_changed(nodes, parent, width_axis, root_axis_changed),
+		bloodbane.Dimension.Auto => {
+			if parent != 0u64 && nodes[parent].self_dirty {
+				return true
+			}
+			let parent_style = flex_style_copy(nodes[parent].style)
+			let parent_row = parent_style.direction == FlowDirection.Row
+			let cross_axis = (parent_row && !width_axis) || (!parent_row && width_axis)
+			if !cross_axis {
+				return false
+			}
+			let align = match style.align_self {
+				.Some(a) => a,
+				.None => parent_style.align,
+			}
+			if align != bloodbane.Align.Stretch {
+				return false
+			}
+			wrap_context_changed(nodes, parent, width_axis, root_axis_changed)
+		},
 	}
 }
 

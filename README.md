@@ -256,15 +256,19 @@ Intrinsic sizes while a dimension is `Auto`:
   `width`/`height` in its options or size it through its container.
 
 Wrapping containers (`wrap: .Wrap`) compute intrinsic cross size by breaking
-children into lines against the container's resolved main size — fixed, percent
-of the parent's inner size, or auto stretched to the parent's cross size (with
-no definite main size, the sum of child main sizes) — and summing each line's
-cross maximum plus line gaps. Child main sizes are resolved from fixed,
-percent, auto and basis rules. Limitation: a wrapping container whose main size
-is changed by flex `grow`/`shrink` redistribution is not remeasured into its
-intrinsic cross size in the same pass, so its intrinsic cross size reflects the
-pre-redistribution main size until a later measure (for example the next dirty
-frame or a resize).
+children into lines and summing each line's cross maximum plus line gaps. Line
+breaking uses the container's resolved main size: its effective `basis` when
+that is not `.Auto` (applied along the parent's main axis), otherwise its
+`width`/`height`. Fixed values are clamped; percent values resolve against a
+definite ancestor or root bounds; an auto-stretched main size resolves to the
+parent's cross size; with no definite main size, the sum of child main sizes is
+used. Children's main sizes use fixed, percent, basis and intrinsic rules.
+**Limitation:** intrinsic cross size is derived from the declared or
+pre-redistribution main size (fixed, percent, basis or auto-stretched context).
+Once flex `grow`/`shrink` redistributes the main axis, later measures or resizes
+do not correct the intrinsic cross size for that redistribution; give a
+wrapping container a definite main size or stretched main context, or avoid
+`grow`/`shrink` on a wrapped axis.
 
 A widget whose width and height are both fixed ignores its text for layout:
 changing a fixed-size field's value or a fixed-size button's label keeps the
@@ -365,12 +369,12 @@ does not change them. `nodes`, `nodes_reused`, `nodes_created`,
   parent-relative rect was recomputed.
 - `text_measures` — `TextLayout.text_width` calls made during layout;
   paint-fitting cache preparation measurements are not counted.
-- `hit_visits` — interactive nodes visited by the pre-view hit walk; `0` on
-  the first frame (no retained tree yet), when the retained tree has no
-  controls, or when the walk is skipped because the pointer position and
-  retained geometry are unchanged and the cached hit target is reused. Moving
-  the pointer or a press/release edge re-walks immediately; a layout run
-  invalidates the cache so the next advance re-walks.
+- `hit_visits` — interactive nodes visited when the pre-view pointer hit test
+  actually runs; `0` when the retained tree has no interactive nodes, or when
+  the hit test is skipped because the cached unchanged-pointer hit target is
+  reused (also `0` on the first frame, before any retained tree exists). A
+  pointer move or press/release edge re-runs the hit test immediately; a layout
+  run invalidates the cached target so the next advance re-runs it.
 - `messages` — messages emitted this frame.
 
 ### Theme, Colour, Animation, Painter and TextLayout
@@ -436,8 +440,8 @@ dirty-only layout:
   and fixed-size text edits (field value, button label) perform zero layout:
   `layout_passes`, `nodes_measured`, `nodes_arranged` and `text_measures` stay
   `0`. A root resize marks the root for arrangement without remeasuring text,
-  and marks wrapping containers with `Auto` or `Percent` main sizes
-  measure-dirty so their intrinsic cross size is refreshed.
+  and refreshes wrapping containers whose effective main size depends on parent
+  or root bounds so their intrinsic cross size is updated.
 - **Cached intrinsic measurements.** Each node caches its measured intrinsic
   size (`intrinsic_w`/`intrinsic_h`); clean text nodes are not remeasured and
   incur no `text_width` calls during layout. Empty auto-sized labels keep line
@@ -474,23 +478,28 @@ dirty-only layout:
   measurements are not counted in `UiStats.text_measures`, which stays
   layout-only.
 - **Zero steady-state heap allocation in the frame path (invariant).** With a
-  warmed-up `Ui`, unchanged layout inputs and no accepted text edits, the frame
-  path (`view`, `ui.advance` and `ui.paint`) performs no heap allocations and
-  no buffer copies — including labels, buttons and fields backed by
-  heap-allocated (>23-byte) app strings and truncated label/field rendering.
-  Payload strings, fit strings and caret/selection caches are retained across
-  steady frames; paint performs no per-frame text clone, truncation,
-  `text_width` or caret remeasurement. Node arenas, builder frame stack, match
-  scratch/index, message queue, layout scratch and field edit scratch keep
-  capacity. `@budget` helpers enforce zero-allocation clean-frame and
-  clean-layout budgets in the runtime and layout suites, covering heap-backed
-  truncated widgets, focused idle/blink/hover/press frames and rejected
-  `max_len` typing; field editing reuses retained scratch state.
+  warmed-up `Ui`, unchanged layout inputs, no accepted text edits and no
+  pending `FieldEvent` state report or event emission, the frame path (`view`,
+  `ui.advance` and `ui.paint`) performs no heap allocations and no buffer copies
+  — including labels, buttons and fields backed by heap-allocated (>23-byte) app
+  strings and truncated label/field rendering. Payload strings, fit strings and
+  caret/selection caches are retained across steady frames; paint performs no
+  per-frame text clone, truncation, `text_width` or caret remeasurement. A
+  pending focus/caret/selection/blur/click state report or an actual text edit
+  clones the field value once to emit an owned `FieldEvent`, so frames that
+  emit field events are outside the steady-state zero-allocation budget;
+  rejected `max_len` insertions emit no event and remain inside it. Node arenas,
+  builder frame stack, match scratch/index, message queue, layout scratch and
+  field edit scratch keep capacity. `@budget` helpers enforce zero-allocation
+  clean-frame and clean-layout budgets in the runtime and layout suites,
+  covering heap-backed truncated widgets, focused idle/blink/hover/press frames
+  and rejected `max_len` typing (after settling pending reports); field editing
+  reuses retained scratch state.
 - **Counters for proof.** `UiStats` records node reuse/creation, layout work
   (`layout_passes`, `nodes_measured`, `nodes_arranged`, `text_measures`),
-  cached pre-view hit walks (`hit_visits`) and emitted messages (`messages`);
-  tests assert these counters to verify skipped layout, limited dirty paths,
-  node reuse and hit-walk reuse.
+  pre-view hit-test node visits (`hit_visits`) and emitted messages
+  (`messages`); tests assert these counters to verify skipped layout, limited
+  dirty paths, node reuse and hit-walk reuse.
 
 ## Demos and engines
 
@@ -695,8 +704,8 @@ in this README are pipeline outputs; `make e2e` refreshes the block between the
   focused idle/blink/hover/press frames and rejected `max_len` typing), and
   widget/panel/progress paint geometry, colours, alignment and truncation.
 - `tests/layout_tests.blood` — flex layout and intrinsic sizing (including
-  wrapped-container cross sizes and empty auto-label line height) against a
-  full-recompute oracle, heap-backed text measurement, dirty-path/counter
+  wrapped row and column cross sizes and empty auto-label line height) against
+  a full-recompute oracle, heap-backed text measurement, dirty-path/counter
   assertions (clean-frame traversal skip, zero layout on animation-only,
   identical rebuild and fixed-size text-edit frames), root resize,
   `metrics_epoch`/empty-auto-label/theme font-size invalidation, tag reorder

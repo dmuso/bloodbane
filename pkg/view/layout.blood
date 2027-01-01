@@ -58,25 +58,28 @@ priv fn layout_propagate(mut nodes: Vec<Node>, idx: u64) {
 	}
 }
 
-/// Marks wrapping containers whose main size depends on parent/root bounds
-/// (Auto or Percent main) as measure-dirty so ancestor size changes refresh
-/// their intrinsic cross size. Returns true when anything in this subtree was
-/// marked, raising `measure_dirty`/`arrange_dirty` on ancestors too.
-priv fn layout_mark_context_wrap(mut nodes: Vec<Node>, idx: u64) -> bool {
-	let marked = node_wrap_main_context(flex_style_copy(nodes[idx].style))
+/// Marks wrapping containers whose effective main-axis context actually
+/// changed as self-dirty so their intrinsic cross size refreshes. Ancestors
+/// not on such a resolution chain and unrelated wrap branches stay clean.
+priv fn layout_mark_context_wrap(
+	mut nodes: Vec<Node>,
+	idx: u64,
+	width_changed: bool,
+	height_changed: bool,
+) {
+	if !nodes[idx].self_dirty && node_wrap_main_context(nodes, idx) {
+		let style = flex_style_copy(nodes[idx].style)
+		let width_axis = style.direction == FlowDirection.Row
+		let root_changed = if width_axis { width_changed } else { height_changed }
+		if wrap_context_changed(nodes, idx, width_axis, root_changed) {
+			nodes[idx].self_dirty = true
+		}
+	}
 	let child = nodes[idx].first_child
 	while child != NODE_NONE {
-		if layout_mark_context_wrap(mut nodes, child) {
-			marked = true
-		}
+		layout_mark_context_wrap(mut nodes, child, width_changed, height_changed)
 		child = nodes[child].next_sibling
 	}
-	if marked {
-		nodes[idx].measure_dirty = true
-		nodes[idx].arrange_dirty = true
-		nodes[idx].has_dirty_subtree = true
-	}
-	marked
 }
 
 /// Post-order measurement of nodes with `measure_dirty`. Children are measured
@@ -162,7 +165,9 @@ priv fn layout_run<M: ?Discard + bloodbane.TextLayout>(
 	}
 	let safe_w = nonneg(bounds.w)
 	let safe_h = nonneg(bounds.h)
-	let bounds_changed = nodes[0u64].rel_rect.w != safe_w || nodes[0u64].rel_rect.h != safe_h
+	let width_changed = nodes[0u64].rel_rect.w != safe_w
+	let height_changed = nodes[0u64].rel_rect.h != safe_h
+	let bounds_changed = width_changed || height_changed
 	if !dirty_hint && !bounds_changed {
 		return false
 	}
@@ -170,10 +175,8 @@ priv fn layout_run<M: ?Discard + bloodbane.TextLayout>(
 		nodes[0u64].arrange_dirty = true
 	}
 	nodes[0u64].rel_rect = rect_new(0.0f32, 0.0f32, safe_w, safe_h)
+	layout_mark_context_wrap(mut nodes, 0u64, width_changed, height_changed)
 	layout_propagate(mut nodes, 0u64)
-	if nodes[0u64].measure_dirty || bounds_changed {
-		let _ = layout_mark_context_wrap(mut nodes, 0u64)
-	}
 	if nodes[0u64].measure_dirty {
 		layout_measure_node(mut nodes, 0u64, metrics, mut stats, bounds)
 	}

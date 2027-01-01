@@ -26,10 +26,6 @@ priv fn field_edit_cp(ch: u32) -> u32 {
 	ch
 }
 
-priv fn field_edit_scratch_new() -> FieldEditScratch {
-	FieldEditScratch {}
-}
-
 /// Loads `text` into the scratch codepoint buffer, reusing its capacity.
 priv fn field_edit_load(mut scratch: FieldEditScratch, text: str) {
 	scratch.cps.clear()

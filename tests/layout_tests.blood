@@ -1661,3 +1661,1035 @@ test "layout_run skips traversal on clean hint false and runs on dirty or resize
 	assert(stats3.nodes_measured == 0u64)
 	assert(stats3.nodes_arranged == 3u64)
 }
+
+test "wrapped row inside row honors fixed basis for intrinsic cross size" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let outer = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(400.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		basis: bloodbane.Dimension.Fixed(200.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let tail = bloodbane.ltest_add(mut nodes, outer, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 400.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 200.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 100.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 0.0f32, 30.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[tail].rel_rect, 200.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 50.0f32, 30.0f32, 10.0f32))
+
+	// Fixed width must not override a Fixed basis along the parent row main axis.
+	let fixed_nodes: Vec<Node> = []
+	fixed_nodes.push(node_root())
+	let fouter = bloodbane.ltest_add(mut fixed_nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(400.0f32),
+	}))
+	let finner = bloodbane.ltest_add(mut fixed_nodes, fouter, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		basis: bloodbane.Dimension.Fixed(200.0f32),
+	}))
+	let fids: Vec<u64> = []
+	for _ in 0..3u64 {
+		fids.push(bloodbane.ltest_add(mut fixed_nodes, finner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let ftail = bloodbane.ltest_add(mut fixed_nodes, fouter, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let fsibling = bloodbane.ltest_add(mut fixed_nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut fixed_nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(fixed_nodes[fouter].rel_rect, 0.0f32, 0.0f32, 400.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[finner].rel_rect, 0.0f32, 0.0f32, 200.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[fids[2u64]].rel_rect, 0.0f32, 30.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[ftail].rel_rect, 200.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[fsibling].rel_rect, 0.0f32, 50.0f32, 30.0f32, 10.0f32))
+}
+
+test "wrapped row inside row honors percent basis and root resize invalidation" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds0 = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let outer = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds0, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 200.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 100.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 0.0f32, 30.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 0.0f32, 60.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 80.0f32, 30.0f32, 10.0f32))
+
+	// Fixed width equals the initial percent main size, so a resize is the only
+	// trigger that reveals the stale wrapping height if context invalidation
+	// ignores the Percent basis.
+	let resize_nodes: Vec<Node> = []
+	resize_nodes.push(node_root())
+	let router = bloodbane.ltest_add(mut resize_nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let rinner = bloodbane.ltest_add(mut resize_nodes, router, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let rids: Vec<u64> = []
+	for _ in 0..3u64 {
+		rids.push(bloodbane.ltest_add(mut resize_nodes, rinner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let rsibling = bloodbane.ltest_add(mut resize_nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut resize_nodes, bounds0, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(resize_nodes[rinner].rel_rect, 0.0f32, 0.0f32, 100.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rsibling].rel_rect, 0.0f32, 80.0f32, 30.0f32, 10.0f32))
+
+	let bounds1 = rect_new(0.0f32, 0.0f32, 800.0f32, 400.0f32)
+	let oracle = layout_oracle(mut resize_nodes, bounds1, metrics)
+	let stats = bloodbane.UiStats {}
+	let ran = layout_run(mut resize_nodes, bounds1, metrics, mut scratch, mut stats, false)
+	assert(ran)
+	assert(bloodbane.ltest_matches_oracle(resize_nodes, oracle))
+	assert(bloodbane.ltest_rect_is(resize_nodes[router].rel_rect, 0.0f32, 0.0f32, 400.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rinner].rel_rect, 0.0f32, 0.0f32, 200.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rids[0u64]].rel_rect, 0.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rids[1u64]].rel_rect, 100.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rids[2u64]].rel_rect, 0.0f32, 30.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rsibling].rel_rect, 0.0f32, 50.0f32, 30.0f32, 10.0f32))
+}
+
+test "wrapped column inside column honors fixed basis for intrinsic cross size" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let outer = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Start,
+		gap: 5.0f32,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		basis: bloodbane.Dimension.Fixed(200.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(20.0f32, 90.0f32)))
+	}
+	let tail = bloodbane.ltest_add(mut nodes, outer, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 100.0f32, 215.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 50.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 20.0f32, 90.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 0.0f32, 100.0f32, 20.0f32, 90.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 30.0f32, 0.0f32, 20.0f32, 90.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[tail].rel_rect, 0.0f32, 205.0f32, 30.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 215.0f32, 40.0f32, 20.0f32))
+
+	// Fixed height must not override a Fixed basis along the parent column main axis.
+	let fixed_nodes: Vec<Node> = []
+	fixed_nodes.push(node_root())
+	let fouter = bloodbane.ltest_add(mut fixed_nodes, 0u64, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Start,
+		gap: 5.0f32,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let finner = bloodbane.ltest_add(mut fixed_nodes, fouter, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		height: bloodbane.Dimension.Fixed(100.0f32),
+		basis: bloodbane.Dimension.Fixed(200.0f32),
+	}))
+	let fids: Vec<u64> = []
+	for _ in 0..3u64 {
+		fids.push(bloodbane.ltest_add(mut fixed_nodes, finner, bloodbane.ltest_fixed(20.0f32, 90.0f32)))
+	}
+	let ftail = bloodbane.ltest_add(mut fixed_nodes, fouter, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let fsibling = bloodbane.ltest_add(mut fixed_nodes, 0u64, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut fixed_nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(fixed_nodes[fouter].rel_rect, 0.0f32, 0.0f32, 100.0f32, 215.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[finner].rel_rect, 0.0f32, 0.0f32, 50.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[fids[2u64]].rel_rect, 30.0f32, 0.0f32, 20.0f32, 90.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[ftail].rel_rect, 0.0f32, 205.0f32, 30.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(fixed_nodes[fsibling].rel_rect, 0.0f32, 215.0f32, 40.0f32, 20.0f32))
+}
+
+test "wrapped column inside column honors percent basis and root resize invalidation" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds0 = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		height: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let outer = bloodbane.ltest_add(mut nodes, row, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Start,
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		height: bloodbane.Dimension.Fixed(200.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(20.0f32, 70.0f32)))
+	}
+	let tail = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds0, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[row].rel_rect, 0.0f32, 0.0f32, 400.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 80.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 80.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 20.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 30.0f32, 0.0f32, 20.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 60.0f32, 0.0f32, 20.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[tail].rel_rect, 80.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 200.0f32, 30.0f32, 10.0f32))
+
+	// Fixed height matches the initial percent main size; only a root resize
+	// changes the resolved wrap main context from 100 to 200.
+	let resize_nodes: Vec<Node> = []
+	resize_nodes.push(node_root())
+	let rrow = bloodbane.ltest_add(mut resize_nodes, 0u64, node_row(bloodbane.RowOpts {
+		height: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let router = bloodbane.ltest_add(mut resize_nodes, rrow, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Start,
+	}))
+	let rinner = bloodbane.ltest_add(mut resize_nodes, router, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		height: bloodbane.Dimension.Fixed(100.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let rids: Vec<u64> = []
+	for _ in 0..3u64 {
+		rids.push(bloodbane.ltest_add(mut resize_nodes, rinner, bloodbane.ltest_fixed(20.0f32, 70.0f32)))
+	}
+	let rtail = bloodbane.ltest_add(mut resize_nodes, rrow, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let rsibling = bloodbane.ltest_add(mut resize_nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut resize_nodes, bounds0, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(resize_nodes[router].rel_rect, 0.0f32, 0.0f32, 80.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rinner].rel_rect, 0.0f32, 0.0f32, 80.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rtail].rel_rect, 80.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rsibling].rel_rect, 0.0f32, 200.0f32, 30.0f32, 10.0f32))
+
+	let bounds1 = rect_new(0.0f32, 0.0f32, 400.0f32, 800.0f32)
+	let oracle = layout_oracle(mut resize_nodes, bounds1, metrics)
+	let stats = bloodbane.UiStats {}
+	let ran = layout_run(mut resize_nodes, bounds1, metrics, mut scratch, mut stats, false)
+	assert(ran)
+	assert(bloodbane.ltest_matches_oracle(resize_nodes, oracle))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rrow].rel_rect, 0.0f32, 0.0f32, 400.0f32, 400.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[router].rel_rect, 0.0f32, 0.0f32, 50.0f32, 400.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rinner].rel_rect, 0.0f32, 0.0f32, 50.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rids[0u64]].rel_rect, 0.0f32, 0.0f32, 20.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rids[1u64]].rel_rect, 0.0f32, 80.0f32, 20.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rids[2u64]].rel_rect, 30.0f32, 0.0f32, 20.0f32, 70.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rtail].rel_rect, 50.0f32, 0.0f32, 40.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(resize_nodes[rsibling].rel_rect, 0.0f32, 400.0f32, 30.0f32, 10.0f32))
+}
+
+test "wrapped column intrinsic width stacks lines before following siblings" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(400.0f32),
+	}))
+	let col = bloodbane.ltest_add(mut nodes, row, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..5u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, col, bloodbane.ltest_fixed(20.0f32, 40.0f32)))
+	}
+	let row_sibling = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut nodes,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Three lines of width 20 with two 5 gaps: intrinsic column width is 70.
+	assert(bloodbane.ltest_rect_is(nodes[row].rel_rect, 0.0f32, 0.0f32, 400.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[col].rel_rect, 0.0f32, 0.0f32, 70.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[0u64]].rel_rect, 0.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[1u64]].rel_rect, 0.0f32, 45.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 25.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[3u64]].rel_rect, 25.0f32, 45.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[4u64]].rel_rect, 50.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[row_sibling].rel_rect, 70.0f32, 0.0f32, 30.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 100.0f32, 40.0f32, 20.0f32))
+}
+
+test "wrapped column intrinsic respects min and max main and cross constraints" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	// max_height shrinks the main size to 60, forcing one item per line.
+	let narrow: Vec<Node> = []
+	narrow.push(node_root())
+	let ncol = bloodbane.ltest_add(mut narrow, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+		max_height: .Some(60.0f32),
+	}))
+	let nids: Vec<u64> = []
+	for _ in 0..5u64 {
+		nids.push(bloodbane.ltest_add(mut narrow, ncol, bloodbane.ltest_fixed(20.0f32, 40.0f32)))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut narrow,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(narrow[ncol].rel_rect, 0.0f32, 0.0f32, 120.0f32, 60.0f32))
+	assert(bloodbane.ltest_rect_is(narrow[nids[1u64]].rel_rect, 25.0f32, 0.0f32, 20.0f32, 40.0f32))
+
+	// min_height grows the main size to 120, yielding lines of 2, 2, 1.
+	let wide: Vec<Node> = []
+	wide.push(node_root())
+	let wcol = bloodbane.ltest_add(mut wide, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+		min_height: .Some(120.0f32),
+	}))
+	let wids: Vec<u64> = []
+	for _ in 0..5u64 {
+		wids.push(bloodbane.ltest_add(mut wide, wcol, bloodbane.ltest_fixed(20.0f32, 40.0f32)))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut wide,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(wide[wcol].rel_rect, 0.0f32, 0.0f32, 70.0f32, 120.0f32))
+	assert(bloodbane.ltest_rect_is(wide[wids[2u64]].rel_rect, 25.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(wide[wids[4u64]].rel_rect, 50.0f32, 0.0f32, 20.0f32, 40.0f32))
+
+	// max_width clamps the stacked cross size; min_width expands it.
+	let capped: Vec<Node> = []
+	capped.push(node_root())
+	let ccol = bloodbane.ltest_add(mut capped, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+		max_width: .Some(50.0f32),
+	}))
+	for _ in 0..5u64 {
+		let _ = bloodbane.ltest_add(mut capped, ccol, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut capped,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(capped[ccol].rel_rect, 0.0f32, 0.0f32, 50.0f32, 100.0f32))
+
+	let floored: Vec<Node> = []
+	floored.push(node_root())
+	let fcol = bloodbane.ltest_add(mut floored, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+		min_width: .Some(90.0f32),
+	}))
+	for _ in 0..5u64 {
+		let _ = bloodbane.ltest_add(mut floored, fcol, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+	}
+	let _ = bloodbane.ltest_frame_diff(
+		mut floored,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(floored[fcol].rel_rect, 0.0f32, 0.0f32, 90.0f32, 100.0f32))
+}
+
+test "wrapped column alignment centers items within lines and align_content within the box" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	let items: Vec<Node> = []
+	items.push(node_root())
+	let col = bloodbane.ltest_add(mut items, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Center,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let a = bloodbane.ltest_add(mut items, col, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+	let b = bloodbane.ltest_add(mut items, col, bloodbane.ltest_fixed(10.0f32, 40.0f32))
+	let c = bloodbane.ltest_add(mut items, col, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut items,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Line 1 cross width is 20 (b centered at x=5); line 2 starts at 20 + gap 5 = 25.
+	assert(bloodbane.ltest_rect_is(items[col].rel_rect, 0.0f32, 0.0f32, 45.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(items[a].rel_rect, 0.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(items[b].rel_rect, 5.0f32, 45.0f32, 10.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(items[c].rel_rect, 25.0f32, 0.0f32, 20.0f32, 40.0f32))
+
+	let centered: Vec<Node> = []
+	centered.push(node_root())
+	let ccol = bloodbane.ltest_add(mut centered, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Center,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let ca = bloodbane.ltest_add(mut centered, ccol, bloodbane.ltest_fixed(10.0f32, 60.0f32))
+	let cb = bloodbane.ltest_add(mut centered, ccol, bloodbane.ltest_fixed(10.0f32, 60.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut centered,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Two 10-wide lines plus one 5 gap total 25; centered in 100 starts at 37.5.
+	assert(bloodbane.ltest_rect_is(centered[ca].rel_rect, 37.5f32, 0.0f32, 10.0f32, 60.0f32))
+	assert(bloodbane.ltest_rect_is(centered[cb].rel_rect, 52.5f32, 0.0f32, 10.0f32, 60.0f32))
+}
+
+test "nested wrapping columns stack intrinsic cross sizes and offset siblings" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(400.0f32),
+	}))
+	let outer = bloodbane.ltest_add(mut nodes, row, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let inner_ids: Vec<u64> = []
+	for _ in 0..5u64 {
+		inner_ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(20.0f32, 40.0f32)))
+	}
+	let tail = bloodbane.ltest_add(mut nodes, outer, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+	let row_sibling = bloodbane.ltest_add(mut nodes, row, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(40.0f32, 20.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut nodes,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	// Inner wraps to three columns (70 wide); outer stacks inner plus tail (70+5+20=95).
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 70.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner_ids[4u64]].rel_rect, 50.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[tail].rel_rect, 75.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 95.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[row_sibling].rel_rect, 95.0f32, 0.0f32, 30.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 100.0f32, 40.0f32, 20.0f32))
+}
+
+test "wrapped column resolves percent and stretched auto main sizes for intrinsic width" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+
+	// Percent main resolves against the root content height: 50% of 400 = 200.
+	let pct: Vec<Node> = []
+	pct.push(node_root())
+	let pcol = bloodbane.ltest_add(mut pct, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let pids: Vec<u64> = []
+	for _ in 0..5u64 {
+		pids.push(bloodbane.ltest_add(mut pct, pcol, bloodbane.ltest_fixed(20.0f32, 40.0f32)))
+	}
+	let psib = bloodbane.ltest_add(mut pct, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut pct,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(pct[pcol].rel_rect, 0.0f32, 0.0f32, 45.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(pct[pids[3u64]].rel_rect, 0.0f32, 135.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(pct[pids[4u64]].rel_rect, 25.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(pct[psib].rel_rect, 0.0f32, 200.0f32, 30.0f32, 10.0f32))
+	// Root resize doubles the percent main height to 400, placing all five on one line.
+	let tall_bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 800.0f32)
+	let oracle_tall = layout_oracle(mut pct, tall_bounds, metrics)
+	let stats_tall = bloodbane.UiStats {}
+	let ran_tall = layout_run(mut pct, tall_bounds, metrics, mut scratch, mut stats_tall, false)
+	assert(ran_tall)
+	assert(bloodbane.ltest_matches_oracle(pct, oracle_tall))
+	assert(stats_tall.nodes_measured == 2u64)
+	assert(bloodbane.ltest_rect_is(pct[pcol].rel_rect, 0.0f32, 0.0f32, 20.0f32, 400.0f32))
+	assert(bloodbane.ltest_rect_is(pct[pids[4u64]].rel_rect, 0.0f32, 180.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(pct[psib].rel_rect, 0.0f32, 400.0f32, 30.0f32, 10.0f32))
+
+	// Auto main stretched by a row resolves to the row's 200-high inner box.
+	let auto_nodes: Vec<Node> = []
+	auto_nodes.push(node_root())
+	let arow = bloodbane.ltest_add(mut auto_nodes, 0u64, node_row(bloodbane.RowOpts {
+		height: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let acol = bloodbane.ltest_add(mut auto_nodes, arow, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+	}))
+	let aids: Vec<u64> = []
+	for _ in 0..5u64 {
+		aids.push(bloodbane.ltest_add(mut auto_nodes, acol, bloodbane.ltest_fixed(20.0f32, 40.0f32)))
+	}
+	let asib = bloodbane.ltest_add(mut auto_nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(
+		mut auto_nodes,
+		rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32),
+		metrics,
+		mut scratch,
+	)
+	assert(bloodbane.ltest_rect_is(auto_nodes[acol].rel_rect, 0.0f32, 0.0f32, 45.0f32, 200.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[aids[4u64]].rel_rect, 25.0f32, 0.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[asib].rel_rect, 0.0f32, 200.0f32, 30.0f32, 10.0f32))
+	// Resizing the root to 800 stretches the row to 400; all five fit one line.
+	let tall_auto_bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 800.0f32)
+	let oracle_auto_tall = layout_oracle(mut auto_nodes, tall_auto_bounds, metrics)
+	let stats_auto_tall = bloodbane.UiStats {}
+	let ran_auto_tall = layout_run(mut auto_nodes, tall_auto_bounds, metrics, mut scratch, mut stats_auto_tall, false)
+	assert(ran_auto_tall)
+	assert(bloodbane.ltest_matches_oracle(auto_nodes, oracle_auto_tall))
+	assert(bloodbane.ltest_rect_is(auto_nodes[acol].rel_rect, 0.0f32, 0.0f32, 20.0f32, 400.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[aids[4u64]].rel_rect, 0.0f32, 180.0f32, 20.0f32, 40.0f32))
+	assert(bloodbane.ltest_rect_is(auto_nodes[asib].rel_rect, 0.0f32, 400.0f32, 30.0f32, 10.0f32))
+}
+
+test "wrapped column measures auto and empty labels for line breaking" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let theme = bloodbane.Theme {}
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let col = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		align_self: .Some(bloodbane.Align.Start),
+		height: bloodbane.Dimension.Fixed(30.0f32),
+	}))
+	let aa = bloodbane.ltest_add(mut nodes, col, node_label("AA", bloodbane.LabelOpts {
+		size: 10.0f32,
+	}, theme))
+	let empty = bloodbane.ltest_add(mut nodes, col, node_label("", bloodbane.LabelOpts {
+		size: 10.0f32,
+	}, theme))
+	let b = bloodbane.ltest_add(mut nodes, col, node_label("B", bloodbane.LabelOpts {
+		size: 10.0f32,
+	}, theme))
+	let stats = bloodbane.ltest_frame_diff(
+		mut nodes,
+		rect_new(0.0f32, 0.0f32, 200.0f32, 200.0f32),
+		metrics,
+		mut scratch,
+	)
+	// AA and the empty auto label share line 1 (10+5+10 height); B wraps to line 2.
+	assert(bloodbane.ltest_rect_is(nodes[col].rel_rect, 0.0f32, 0.0f32, 35.0f32, 30.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[aa].rel_rect, 0.0f32, 0.0f32, 20.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[empty].rel_rect, 0.0f32, 15.0f32, 0.0f32, 10.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[b].rel_rect, 25.0f32, 0.0f32, 10.0f32, 10.0f32))
+	assert(stats.text_measures == 2u64)
+}
+
+priv fn bloodbane.ltest_column_matrix_tree(variant: u64) -> Vec<Node> {
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	match variant {
+		0u64 => {
+			let col = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+				wrap: bloodbane.Wrap.Wrap,
+				gap: 5.0f32,
+				align: bloodbane.Align.Start,
+				align_content: bloodbane.Align.Start,
+				align_self: .Some(bloodbane.Align.Start),
+				height: bloodbane.Dimension.Fixed(100.0f32),
+			}))
+			for _ in 0..5u64 {
+				let _ = bloodbane.ltest_add(mut nodes, col, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+			}
+		},
+		1u64 => {
+			let col = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+				wrap: bloodbane.Wrap.Wrap,
+				gap: 5.0f32,
+				align: bloodbane.Align.Center,
+				align_content: bloodbane.Align.Center,
+				align_self: .Some(bloodbane.Align.Start),
+				width: bloodbane.Dimension.Fixed(120.0f32),
+				height: bloodbane.Dimension.Fixed(100.0f32),
+			}))
+			let _ = bloodbane.ltest_add(mut nodes, col, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+			let _ = bloodbane.ltest_add(mut nodes, col, bloodbane.ltest_fixed(10.0f32, 40.0f32))
+			let _ = bloodbane.ltest_add(mut nodes, col, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+		},
+		2u64 => {
+			let outer = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+				align: bloodbane.Align.Start,
+				width: bloodbane.Dimension.Fixed(160.0f32),
+				height: bloodbane.Dimension.Fixed(200.0f32),
+			}))
+			let inner = bloodbane.ltest_add(mut nodes, outer, node_column(bloodbane.ColumnOpts {
+				wrap: bloodbane.Wrap.Wrap,
+				gap: 5.0f32,
+				align: bloodbane.Align.Start,
+				align_content: bloodbane.Align.Start,
+				basis: bloodbane.Dimension.Percent(50.0f32),
+			}))
+			for _ in 0..3u64 {
+				let _ = bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(20.0f32, 70.0f32))
+			}
+			let _ = bloodbane.ltest_add(mut nodes, outer, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+		},
+		3u64 => {
+			let row = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+				height: bloodbane.Dimension.Percent(50.0f32),
+			}))
+			let col = bloodbane.ltest_add(mut nodes, row, node_column(bloodbane.ColumnOpts {
+				wrap: bloodbane.Wrap.Wrap,
+				gap: 5.0f32,
+				align: bloodbane.Align.Start,
+				align_content: bloodbane.Align.Start,
+			}))
+			for _ in 0..5u64 {
+				let _ = bloodbane.ltest_add(mut nodes, col, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+			}
+		},
+		_ => {
+			let outer = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+				wrap: bloodbane.Wrap.Wrap,
+				gap: 5.0f32,
+				align: bloodbane.Align.Start,
+				align_content: bloodbane.Align.Start,
+				align_self: .Some(bloodbane.Align.Start),
+				height: bloodbane.Dimension.Fixed(100.0f32),
+			}))
+			let inner = bloodbane.ltest_add(mut nodes, outer, node_column(bloodbane.ColumnOpts {
+				wrap: bloodbane.Wrap.Wrap,
+				gap: 5.0f32,
+				align: bloodbane.Align.Start,
+				align_content: bloodbane.Align.Start,
+				height: bloodbane.Dimension.Fixed(100.0f32),
+			}))
+			for _ in 0..5u64 {
+				let _ = bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+			}
+			let _ = bloodbane.ltest_add(mut nodes, outer, bloodbane.ltest_fixed(20.0f32, 40.0f32))
+		},
+	}
+	nodes
+}
+
+test "differential matrix covers wrapped columns across mutations and resizes" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let old: Vec<Node> = []
+	let nodes0 = bloodbane.ltest_column_matrix_tree(0u64)
+	bloodbane.ltest_reconcile(old, mut nodes0)
+	let bounds0 = rect_new(0.0f32, 0.0f32, 240.0f32, 160.0f32)
+	let stats0 = bloodbane.ltest_frame_diff(mut nodes0, bounds0, metrics, mut scratch)
+	let _ = stats0
+	let prev = nodes0
+	for frame in 1u64..10u64 {
+		let next = bloodbane.ltest_column_matrix_tree(frame % 5u64)
+		bloodbane.ltest_reconcile(prev, mut next)
+		let bounds = match frame % 4u64 {
+			0u64 => rect_new(0.0f32, 0.0f32, 240.0f32, 160.0f32),
+			1u64 => rect_new(0.0f32, 0.0f32, 320.0f32, 240.0f32),
+			2u64 => rect_new(0.0f32, 0.0f32, 500.0f32, 420.0f32),
+			_ => rect_new(0.0f32, 0.0f32, 400.0f32, 300.0f32),
+		}
+		let stats = bloodbane.ltest_frame_diff(mut next, bounds, metrics, mut scratch)
+		let _ = stats
+		prev = next
+	}
+}
+
+test "fixed panel label change leaves unrelated wrap branch clean" {
+	let theme = bloodbane.Theme {}
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let panel = bloodbane.ltest_add(mut nodes, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, theme))
+	let label = bloodbane.ltest_add(mut nodes, panel, node_label("A", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let wrap = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, wrap, bloodbane.ltest_fixed(60.0f32, 20.0f32)))
+	}
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[wrap].rel_rect, 0.0f32, 80.0f32, 200.0f32, 20.0f32))
+	let _ = label
+	let _ = ids
+
+	let old = nodes
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let npanel = bloodbane.ltest_add(mut next, 0u64, node_panel(bloodbane.PanelOpts {
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(80.0f32),
+	}, theme))
+	let _nlabel = bloodbane.ltest_add(mut next, npanel, node_label("BB", bloodbane.LabelOpts {
+		size: 10.0f32,
+		align_self: .Some(bloodbane.Align.Start),
+	}, theme))
+	let nwrap = bloodbane.ltest_add(mut next, 0u64, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 5.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let nids: Vec<u64> = []
+	for _ in 0..3u64 {
+		nids.push(bloodbane.ltest_add(mut next, nwrap, bloodbane.ltest_fixed(60.0f32, 20.0f32)))
+	}
+	bloodbane.ltest_reconcile(old, mut next)
+	let oracle = layout_oracle(mut next, bounds, metrics)
+	let stats = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats, true)
+	assert(bloodbane.ltest_matches_oracle(next, oracle))
+	assert(stats.layout_passes == 1u64)
+	assert(stats.nodes_measured == 3u64)
+	assert(stats.nodes_arranged == 2u64)
+	assert(stats.text_measures == 1u64)
+	assert(bloodbane.ltest_rect_is(next[nwrap].rel_rect, 0.0f32, 80.0f32, 200.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[2u64]].rel_rect, 130.0f32, 0.0f32, 60.0f32, 20.0f32))
+}
+
+test "wrap context refreshes when an ancestor main size changes" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let outer = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(400.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 400.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 200.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 50.0f32, 30.0f32, 10.0f32))
+	let _ = ids
+
+	let old = nodes
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let nouter = bloodbane.ltest_add(mut next, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(300.0f32),
+	}))
+	let ninner = bloodbane.ltest_add(mut next, nouter, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let nids: Vec<u64> = []
+	for _ in 0..3u64 {
+		nids.push(bloodbane.ltest_add(mut next, ninner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let nsibling = bloodbane.ltest_add(mut next, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	bloodbane.ltest_reconcile(old, mut next)
+	let oracle = layout_oracle(mut next, bounds, metrics)
+	let stats = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats, true)
+	assert(bloodbane.ltest_matches_oracle(next, oracle))
+	assert(stats.nodes_measured == 3u64)
+	assert(stats.nodes_arranged == 3u64)
+	assert(stats.text_measures == 0u64)
+	assert(bloodbane.ltest_rect_is(next[nouter].rel_rect, 0.0f32, 0.0f32, 300.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(next[ninner].rel_rect, 0.0f32, 0.0f32, 150.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[0u64]].rel_rect, 0.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[1u64]].rel_rect, 0.0f32, 30.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[2u64]].rel_rect, 0.0f32, 60.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nsibling].rel_rect, 0.0f32, 80.0f32, 30.0f32, 10.0f32))
+}
+
+test "root resize skips remeasuring wraps anchored to fixed ancestors" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds0 = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let outer = bloodbane.ltest_add(mut nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+	}))
+	let inner = bloodbane.ltest_add(mut nodes, outer, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Percent(50.0f32),
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, inner, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds0, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 200.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 100.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 0.0f32, 60.0f32, 90.0f32, 20.0f32))
+
+	let bounds1 = rect_new(0.0f32, 0.0f32, 600.0f32, 400.0f32)
+	let oracle = layout_oracle(mut nodes, bounds1, metrics)
+	let stats = bloodbane.UiStats {}
+	let ran = layout_run(mut nodes, bounds1, metrics, mut scratch, mut stats, false)
+	assert(ran)
+	assert(bloodbane.ltest_matches_oracle(nodes, oracle))
+	assert(stats.nodes_measured == 0u64)
+	assert(stats.nodes_arranged == 1u64)
+	assert(stats.text_measures == 0u64)
+	assert(bloodbane.ltest_rect_is(nodes[outer].rel_rect, 0.0f32, 0.0f32, 200.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[inner].rel_rect, 0.0f32, 0.0f32, 100.0f32, 80.0f32))
+}
+
+test "wrap context refreshes when parent alignment stops stretching" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+	let nodes: Vec<Node> = []
+	nodes.push(node_root())
+	let parent = bloodbane.ltest_add(mut nodes, 0u64, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Stretch,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let wrap = bloodbane.ltest_add(mut nodes, parent, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+	}))
+	let ids: Vec<u64> = []
+	for _ in 0..3u64 {
+		ids.push(bloodbane.ltest_add(mut nodes, wrap, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let sibling = bloodbane.ltest_add(mut nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(nodes[parent].rel_rect, 0.0f32, 0.0f32, 200.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[wrap].rel_rect, 0.0f32, 0.0f32, 200.0f32, 50.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[ids[2u64]].rel_rect, 0.0f32, 30.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(nodes[sibling].rel_rect, 0.0f32, 100.0f32, 30.0f32, 10.0f32))
+
+	let old = nodes
+	let next: Vec<Node> = []
+	next.push(node_root())
+	let nparent = bloodbane.ltest_add(mut next, 0u64, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		height: bloodbane.Dimension.Fixed(100.0f32),
+	}))
+	let nwrap = bloodbane.ltest_add(mut next, nparent, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+	}))
+	let nids: Vec<u64> = []
+	for _ in 0..3u64 {
+		nids.push(bloodbane.ltest_add(mut next, nwrap, bloodbane.ltest_fixed(90.0f32, 20.0f32)))
+	}
+	let nsibling = bloodbane.ltest_add(mut next, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	bloodbane.ltest_reconcile(old, mut next)
+	let oracle = layout_oracle(mut next, bounds, metrics)
+	let stats = bloodbane.UiStats {}
+	layout_run(mut next, bounds, metrics, mut scratch, mut stats, true)
+	assert(bloodbane.ltest_matches_oracle(next, oracle))
+	assert(bloodbane.ltest_rect_is(next[nparent].rel_rect, 0.0f32, 0.0f32, 200.0f32, 100.0f32))
+	assert(bloodbane.ltest_rect_is(next[nwrap].rel_rect, 0.0f32, 0.0f32, 290.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[0u64]].rel_rect, 0.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[1u64]].rel_rect, 100.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nids[2u64]].rel_rect, 200.0f32, 0.0f32, 90.0f32, 20.0f32))
+	assert(bloodbane.ltest_rect_is(next[nsibling].rel_rect, 0.0f32, 100.0f32, 30.0f32, 10.0f32))
+	assert(stats.nodes_measured == 3u64)
+}
+
+test "wrapping basis resolves against parent main size before min and max clamps" {
+	let metrics = bloodbane.ltest_default_metrics()
+	let scratch = bloodbane.ltest_new_scratch()
+	let bounds = rect_new(0.0f32, 0.0f32, 400.0f32, 400.0f32)
+
+	// Row wrap: Percent(50) of the 400-wide parent is 200, clamped by max_width to 100.
+	let row_nodes: Vec<Node> = []
+	row_nodes.push(node_root())
+	let router = bloodbane.ltest_add(mut row_nodes, 0u64, node_row(bloodbane.RowOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(400.0f32),
+	}))
+	let rinner = bloodbane.ltest_add(mut row_nodes, router, node_row(bloodbane.RowOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(200.0f32),
+		basis: bloodbane.Dimension.Percent(50.0f32),
+		max_width: .Some(100.0f32),
+	}))
+	for _ in 0..3u64 {
+		let _ = bloodbane.ltest_add(mut row_nodes, rinner, bloodbane.ltest_fixed(90.0f32, 20.0f32))
+	}
+	let rsib = bloodbane.ltest_add(mut row_nodes, 0u64, bloodbane.ltest_fixed(30.0f32, 10.0f32))
+	let _ = bloodbane.ltest_frame_diff(mut row_nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(row_nodes[rinner].rel_rect, 0.0f32, 0.0f32, 100.0f32, 80.0f32))
+	assert(bloodbane.ltest_rect_is(row_nodes[rsib].rel_rect, 0.0f32, 80.0f32, 30.0f32, 10.0f32))
+
+	// Column wrap: Percent(50) of the 300-high parent is 150, clamped by min_height to 200.
+	let col_nodes: Vec<Node> = []
+	col_nodes.push(node_root())
+	let cparent = bloodbane.ltest_add(mut col_nodes, 0u64, node_column(bloodbane.ColumnOpts {
+		align: bloodbane.Align.Start,
+		width: bloodbane.Dimension.Fixed(100.0f32),
+		height: bloodbane.Dimension.Fixed(300.0f32),
+	}))
+	let cinner = bloodbane.ltest_add(mut col_nodes, cparent, node_column(bloodbane.ColumnOpts {
+		wrap: bloodbane.Wrap.Wrap,
+		gap: 10.0f32,
+		align: bloodbane.Align.Start,
+		align_content: bloodbane.Align.Start,
+		basis: bloodbane.Dimension.Percent(50.0f32),
+		min_height: .Some(200.0f32),
+	}))
+	for _ in 0..3u64 {
+		let _ = bloodbane.ltest_add(mut col_nodes, cinner, bloodbane.ltest_fixed(20.0f32, 70.0f32))
+	}
+	let _ = bloodbane.ltest_frame_diff(mut col_nodes, bounds, metrics, mut scratch)
+	assert(bloodbane.ltest_rect_is(col_nodes[cinner].rel_rect, 0.0f32, 0.0f32, 50.0f32, 200.0f32))
+}

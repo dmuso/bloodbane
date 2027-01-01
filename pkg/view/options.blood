@@ -272,9 +272,11 @@ pub struct bloodbane.FieldEvent {
 /// `nodes` is the built node count; `nodes_reused`/`nodes_created` partition it
 /// for reconciled nodes. `layout_passes` is `0` or `1`; `nodes_measured`,
 /// `nodes_arranged` and `text_measures` count layout work. `hit_visits` counts
-/// pre-view pointer hit tests and `messages` counts emitted messages. All
-/// counters are 64-bit per-frame counts except `hit_visits` and `messages`,
-/// which are 32-bit per-frame counts so `UiStats` stays `Copy` within 64 bytes.
+/// interactive nodes visited by the pre-view hit walk (`0` when the walk is
+/// skipped because the cached target is reused or the retained tree has no
+/// controls) and `messages` counts emitted messages. All counters are 64-bit
+/// per-frame counts except `hit_visits` and `messages`, which are 32-bit
+/// per-frame counts so `UiStats` stays `Copy` within 64 bytes.
 @derive(Copy, std.Eq, std.Show)
 pub struct bloodbane.UiStats {
 	pub nodes: u64 = 0u64
