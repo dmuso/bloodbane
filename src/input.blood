@@ -1,0 +1,18 @@
+namespace bloodbane
+
+// Per-frame pointer and time input.
+
+/// Pointer state and elapsed time for one UI update step, in logical UI units.
+@derive(Copy, std.Eq, std.Show)
+pub struct bloodbane.FrameInput {
+	pub pointer_x: f32 = 0.0f32
+	pub pointer_y: f32 = 0.0f32
+	pub pointer_down: bool = false
+	pub pointer_pressed: bool = false
+	pub pointer_released: bool = false
+	pub dt: f32 = 0.0f32
+}
+
+pub fn bloodbane.FrameInput.empty() -> bloodbane.FrameInput {
+	bloodbane.FrameInput {}
+}

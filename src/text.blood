@@ -1,0 +1,12 @@
+namespace bloodbane
+
+// Unicode codepoint text helpers.
+
+/// Number of Unicode codepoints in `text` (the valid caret index range is `0..=text_len`).
+pub fn bloodbane.text_len(text: str) -> u64 {
+	let n: u64 = 0u64
+	for _ in text.chars() {
+		n += 1u64
+	}
+	n
+}

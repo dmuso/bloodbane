@@ -1,0 +1,24 @@
+namespace bloodbane
+
+// Axis-aligned rectangle geometry in logical UI units.
+
+/// Axis-aligned rectangle in logical UI units with a top-left origin.
+@derive(Copy, std.Eq, std.Show)
+pub struct bloodbane.Rect {
+	pub x: f32 = 0.0f32
+	pub y: f32 = 0.0f32
+	pub w: f32 = 0.0f32
+	pub h: f32 = 0.0f32
+}
+
+pub fn bloodbane.Rect.new(x: f32, y: f32, w: f32, h: f32) -> bloodbane.Rect {
+	bloodbane.Rect { x: x, y: y, w: w, h: h }
+}
+
+/// True when `(x, y)` lies in the closed rectangle; non-finite coordinates never hit.
+pub fn bloodbane.Rect.contains(r: bloodbane.Rect, x: f32, y: f32) -> bool {
+	if !x.is_finite() || !y.is_finite() || !r.x.is_finite() || !r.y.is_finite() || !r.w.is_finite() || !r.h.is_finite() {
+		return false
+	}
+	x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+}

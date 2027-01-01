@@ -1,108 +1,6 @@
 namespace bloodbane
 
-/// Axis-aligned rectangle in logical UI units with a top-left origin.
-@derive(Copy, std.Eq, std.Show)
-pub struct bloodbane.Rect {
-	pub x: f32 = 0.0f32
-	pub y: f32 = 0.0f32
-	pub w: f32 = 0.0f32
-	pub h: f32 = 0.0f32
-}
-
-pub fn bloodbane.Rect.new(x: f32, y: f32, w: f32, h: f32) -> bloodbane.Rect {
-	bloodbane.Rect { x: x, y: y, w: w, h: h }
-}
-
-/// True when `(x, y)` lies in the closed rectangle; non-finite coordinates never hit.
-pub fn bloodbane.Rect.contains(r: bloodbane.Rect, x: f32, y: f32) -> bool {
-	if !x.is_finite() || !y.is_finite() || !r.x.is_finite() || !r.y.is_finite() || !r.w.is_finite() || !r.h.is_finite() {
-		return false
-	}
-	x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
-}
-
-/// Pointer state and elapsed time for one UI update step, in logical UI units.
-@derive(Copy, std.Eq, std.Show)
-pub struct bloodbane.FrameInput {
-	pub pointer_x: f32 = 0.0f32
-	pub pointer_y: f32 = 0.0f32
-	pub pointer_down: bool = false
-	pub pointer_pressed: bool = false
-	pub pointer_released: bool = false
-	pub dt: f32 = 0.0f32
-}
-
-pub fn bloodbane.FrameInput.empty() -> bloodbane.FrameInput {
-	bloodbane.FrameInput {}
-}
-
-/// A one-dimensional timed transition between two values.
-@derive(Copy, std.Eq, std.Show)
-pub struct bloodbane.Anim {
-	pub value: f32 = 0.0f32
-	pub from: f32 = 0.0f32
-	pub to: f32 = 0.0f32
-	pub elapsed: f32 = 0.0f32
-	pub duration: f32 = 0.0f32
-	pub active: bool = false
-}
-
-pub fn bloodbane.Anim.at(value: f32) -> bloodbane.Anim {
-	let safe = if value.is_finite() { value } else { 0.0f32 }
-	bloodbane.Anim { value: safe, from: safe, to: safe }
-}
-
-/// Starts moving toward `target` over `duration` seconds; an unchanged or immediate target lands at once.
-pub fn bloodbane.Anim.retarget(mut a: bloodbane.Anim, target: f32, duration: f32) {
-	if !target.is_finite() {
-		return ()
-	}
-	let start_v = if a.value.is_finite() { a.value } else { 0.0f32 }
-	if a.to == target && (a.active || start_v == target) {
-		return ()
-	}
-	if start_v == target {
-		a.value = target
-		a.from = target
-		a.to = target
-		a.elapsed = 0.0f32
-		a.active = false
-		return ()
-	}
-	a.from = start_v
-	a.to = target
-	a.elapsed = 0.0f32
-	if !duration.is_finite() || !(duration > 0.000001f32) {
-		a.duration = 0.0f32
-		a.value = target
-		a.active = false
-	} else {
-		a.duration = duration
-		a.active = true
-	}
-}
-
-/// Advances the transition by `dt` seconds using smoothstep easing; returns the value.
-pub fn bloodbane.Anim.step(mut a: bloodbane.Anim, dt: f32) -> f32 {
-	if !a.active {
-		return a.value
-	}
-	if !dt.is_finite() || !(dt > 0.0f32) {
-		return a.value
-	}
-	let next_elapsed = a.elapsed + dt
-	if !next_elapsed.is_finite() || next_elapsed >= a.duration {
-		a.elapsed = a.duration
-		a.value = a.to
-		a.active = false
-		return a.value
-	}
-	a.elapsed = next_elapsed
-	let u = a.elapsed / a.duration
-	let w = u * u * (3.0f32 - 2.0f32 * u)
-	a.value = a.from + (a.to - a.from) * w
-	a.value
-}
+// Widget state rows, focus lifecycle, caret blink and stable ids.
 
 /// Interaction and animation state for one widget, keyed by `bloodbane.id`.
 @derive(std.Show)
@@ -177,15 +75,6 @@ pub fn bloodbane.clear_field_focus(mut s: bloodbane.State) {
 	s.field_focus = 0u64
 	s.cursor_visible = true
 	s.cursor_elapsed = 0.0f32
-}
-
-/// Number of Unicode codepoints in `text` (the valid caret index range is `0..=text_len`).
-pub fn bloodbane.text_len(text: str) -> u64 {
-	let n: u64 = 0u64
-	for _ in text.chars() {
-		n += 1u64
-	}
-	n
 }
 
 /// Moves text-field focus to the field with `key`, showing its caret.

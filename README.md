@@ -166,7 +166,7 @@ engines own their project layout and build commands.
 ```
 .
 ├── package.blood             # bloodbane library manifest (root package, deps: [])
-├── src/                      # library sources (color, core, painter, style)
+├── src/                      # library sources (rect, input, anim, state, text, color, painter, style)
 ├── src/widgets/              # button, field, label, panel, progress_bar, rows
 ├── tests/                    # library unit tests
 ├── demos/
