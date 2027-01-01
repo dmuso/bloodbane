@@ -8,8 +8,8 @@ cd "$ROOT"
 
 FRAMES="${DEMO_FRAMES:-72}"
 FPS="${DEMO_FPS:-12}"
-WIDTH="${DEMO_WIDTH:-640}"
-HEIGHT="${DEMO_HEIGHT:-360}"
+WIDTH="${DEMO_WIDTH:-1280}"
+HEIGHT="${DEMO_HEIGHT:-720}"
 OUT="$ROOT/target/e2e/bloodshot"
 TIMEOUT_BIN="$(command -v timeout || true)"
 

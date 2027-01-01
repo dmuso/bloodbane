@@ -9,8 +9,8 @@ cd "$ROOT"
 
 FRAMES="${DEMO_FRAMES:-72}"
 FPS="${DEMO_FPS:-12}"
-WIDTH="${DEMO_WIDTH:-640}"
-HEIGHT="${DEMO_HEIGHT:-360}"
+WIDTH="${DEMO_WIDTH:-1280}"
+HEIGHT="${DEMO_HEIGHT:-720}"
 GATE_TIMEOUT="${GATE_TIMEOUT:-240}"
 OUT="$ROOT/target/e2e/orcblood"
 
@@ -27,7 +27,7 @@ mkdir -p "$OUT/frames"
         --out "$OUT/orcblood-demo.webm" --json > "$OUT/see.json"
 )
 
-python3 - "$OUT/see.json" <<'PY'
+python3 - "$OUT/see.json" "$WIDTH" "$HEIGHT" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -38,6 +38,8 @@ EXPECTED = {
     "checks": "passed",
 }
 report = json.loads(Path(sys.argv[1]).read_text())
+want_width = int(sys.argv[2])
+want_height = int(sys.argv[3])
 if report.get("verdict") != "pass" or report.get("problems"):
     raise SystemExit(f"orcblood e2e: verdict={report.get('verdict')} problems={report.get('problems')}")
 numbers = report.get("numbers", {})
@@ -45,8 +47,8 @@ for key, want in EXPECTED.items():
     got = numbers.get(key)
     if got != want:
         raise SystemExit(f"orcblood e2e: numbers.{key}={got!r}, expected {want!r}")
-if report.get("width") != 640 or report.get("height") != 360:
-    raise SystemExit(f"orcblood e2e: size {report.get('width')}x{report.get('height')}, expected 640x360")
+if report.get("width") != want_width or report.get("height") != want_height:
+    raise SystemExit(f"orcblood e2e: size {report.get('width')}x{report.get('height')}, expected {want_width}x{want_height}")
 print(f"orcblood e2e: verdict=pass checks=passed pictures={report.get('pictures')} step={report.get('step')}")
 PY
 

@@ -532,8 +532,9 @@ dirty-only layout:
 app-owned progress and pulse animations. Runners own `Demo` and
 `Ui<bloodbane_demo.Msg>` and call `ui.paint` with their adapter painter.
 
-The scripted 72-frame (12 fps, 640x360) timeline exercises every control and
-keeps its end-state assertions (`save=1`, `cancel=1`, `disabled=0`,
+The scripted 72-frame (12 fps) timeline lays out in a 640x360 logical viewport
+and captures at 1280x720. It exercises every control and keeps its end-state
+assertions (`save=1`, `cancel=1`, `disabled=0`,
 `sound=on`, `name=Bloodbane`, `filter=panel`, selection/blur/placeholder/caret
 seen, progress 100%, `checks=passed`). Widget geometry is laid out
 declaratively, so scripted pointer coordinates and capture framing may reflow;

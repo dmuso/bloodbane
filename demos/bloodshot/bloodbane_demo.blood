@@ -1,7 +1,8 @@
 /// Bloodbane UI demo film for Bloodshot.
 ///
 /// Recomputes the shared deterministic Bloodbane timeline for the requested frame, records the
-/// component paint commands through `bloodbane_bloodshot`, and replays them into a 640x360 stage.
+/// component paint commands through `bloodbane_bloodshot`, and replays them into a 1280x720 stage
+/// (2x backing scale over the 640x360 logical grid).
 namespace bloodbane_bloodshot_demo
 
 @derive(Copy)
@@ -51,10 +52,10 @@ priv fn build_scene() -> bloodshot.Scene<DemoRig> {
 	bloodshot.Scene<DemoRig> {
 		title: "Bloodbane UI Demo",
 		spec: bloodshot.CanvasSpec {
-			width_px: bloodshot.EvenPx(640u32),
-			height_px: bloodshot.EvenPx(360u32),
+			width_px: bloodshot.EvenPx(1280u32),
+			height_px: bloodshot.EvenPx(720u32),
 			fps: bloodshot.Fps(bloodbane_demo.DEMO_FPS),
-			scale: bloodshot.BackingScale.OneX,
+			scale: bloodshot.BackingScale.Retina2x,
 			shutter_samples: bloodshot.SubSamples(1u8),
 			shutter_deg: bloodshot.ShutterDeg(0u16),
 			..bloodshot.CanvasSpec.hd1080p60(),
